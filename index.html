@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src https: http://localhost:* http://127.0.0.1:*; object-src 'none'; base-uri 'none'; form-action 'self'">
-  <meta name="theme-color" content="#4f46e5">
+  <meta name="theme-color" content="#0f6b5c">
   <title>KHAN Chat</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon-192.png">
@@ -13,11 +13,13 @@
 </head>
 <body>
   <aside>
-    <button id="new-chat" class="primary">+ New chat</button>
+    <div class="brand"><img src="icons/icon-192.png" alt="">KHAN Chat</div>
+    <button id="new-chat" class="primary">+ Start a chat</button>
     <input id="search" type="search" placeholder="Search chats" aria-label="Search chats">
     <ul id="chat-list"></ul>
     <button id="install" hidden>Install app</button>
     <button id="open-settings">⚙ Settings</button>
+    <button id="me" title="Edit profile"><span id="me-avatar" class="avatar"></span><span id="me-name"></span></button>
   </aside>
   <div id="shade"></div>
   <main>
@@ -30,17 +32,19 @@
     </header>
     <div id="scroller">
       <div id="welcome">
-        <h1>How can I help?</h1>
-        <ol>
-          <li>Open <b>Settings</b> and paste an API key.</li>
-          <li>Pick a provider and model at the top.</li>
-          <li>Type your message below.</li>
-        </ol>
+        <h1 id="greeting">Hello</h1>
+        <p>Pick a starting point, or type your own message below.</p>
+        <div class="starters">
+          <button type="button" data-prompt="Explain this in simple words: ">💡 <b>Explain</b><span>a topic simply</span></button>
+          <button type="button" data-prompt="Help me write a message about ">✍️ <b>Write</b><span>a message or email</span></button>
+          <button type="button" data-prompt="Find and fix the problem in this code:&#10;">🛠️ <b>Fix</b><span>some code</span></button>
+        </div>
+        <p class="hint">First time? Open Settings, paste an API key, then pick a model at the top.</p>
       </div>
       <div id="messages"></div>
     </div>
     <form id="composer">
-      <textarea id="input" rows="1" placeholder="Message" aria-label="Message"></textarea>
+      <textarea id="input" rows="1" placeholder="Write to KHAN Chat…" aria-label="Message"></textarea>
       <button id="send" class="primary" type="submit">Send</button>
       <button id="stop" type="button" hidden>Stop</button>
     </form>
@@ -55,6 +59,15 @@
     <label>Theme<select id="theme"><option value="auto">Match device</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
     <div class="row"><button id="export">Export chats</button><button id="import">Import chats</button><input id="import-file" type="file" accept="application/json,.json" hidden></div>
     <div class="row end"><button id="close-settings">Cancel</button><button id="save-settings" class="primary">Save</button></div>
+  </dialog>
+  <dialog id="profile">
+    <form id="profile-form">
+      <h2 id="profile-title">Welcome to KHAN Chat</h2>
+      <p class="hint">Tell us your name and add a picture. Both stay on this device.</p>
+      <label class="picker"><span id="profile-preview" class="avatar big">📷</span><span>Choose a picture (optional)</span><input id="profile-picture" type="file" accept="image/*"></label>
+      <label>Your name<input id="profile-name" maxlength="40" required autocomplete="name"></label>
+      <div class="row end"><button type="button" id="profile-cancel">Cancel</button><button type="submit" class="primary">Continue</button></div>
+    </form>
   </dialog>
   <div id="toast" role="status" hidden></div>
   <script type="module" src="js/app.js"></script>

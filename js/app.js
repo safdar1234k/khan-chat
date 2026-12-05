@@ -28,22 +28,86 @@ const applyTheme = () => {
     ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : settings.theme;
 };
 
-/* ---------- provider and model picker ---------- */
-function renderPicker() {
-  $('provider').value = settings.provider;
-  $('model').value = settings.models[settings.provider] || '';
-  $('model-list').replaceChildren(...(settings.modelLists[settings.provider] || []).map(id => el('option', { value: id })));
+/* ---------- model menu ---------- */
+const refreshed = new Set();   // providers whose list was fetched since the app opened
+let subProvider = null;
+const isConnected = id => {
+  const saved = settings.keys[id] || {};
+  return !!(saved.key || (PROVIDERS[id].keyOptional && saved.base));
+};
+// Hover only where the list fits beside the menu; elsewhere a click or tap opens it.
+const canHover = e => e.pointerType === 'mouse' && matchMedia('(min-width: 901px)').matches;
+const selectedModel = () => (isConnected(settings.provider) && settings.models[settings.provider]) || '';
+
+function renderModelButton() {
+  $('model-btn').textContent = selectedModel() || 'Model';
+  $('model-btn').title = selectedModel() ? `${PROVIDERS[settings.provider].name}: ${selectedModel()}` : 'Choose a model';
 }
-async function loadModels(id = settings.provider, quiet = false) {
+async function loadModels(id) {
+  const used = JSON.stringify(settings.keys[id]);
+  const models = (await listModels(id, settings.keys[id])).sort();
+  if (used !== JSON.stringify(settings.keys[id])) return;   // key changed while loading
+  settings.modelLists[id] = models;
+  refreshed.add(id);
+  await persist();
+}
+function closeMenu() {
+  $('model-menu').hidden = true;
+  $('model-sub').hidden = true;
+  $('model-btn').setAttribute('aria-expanded', 'false');
+  subProvider = null;
+}
+function openMenu() {
+  const ids = Object.keys(PROVIDERS).filter(isConnected);
+  $('provider-list').replaceChildren(...ids.map(id => {
+    const row = el('button', { type: 'button', className: id === settings.provider && selectedModel() ? 'chosen' : '', onclick: () => openSub(id) },
+      el('span', { textContent: PROVIDERS[id].name }), el('span', { textContent: '›' }));
+    row.dataset.id = id;
+    row.onpointerenter = e => { if (canHover(e)) openSub(id); };
+    return row;
+  }));
+  $('model-sub').hidden = true;
+  subProvider = null;
+  $('model-menu').hidden = false;
+  $('model-btn').setAttribute('aria-expanded', 'true');
+}
+function renderOptions(note) {
+  const id = subProvider;
+  if (!id) return;
+  const all = settings.modelLists[id] || [];
+  const q = $('model-search').value.trim().toLowerCase();
+  const shown = all.filter(m => m.toLowerCase().includes(q));
+  const items = shown.map(model => el('button', {
+    type: 'button', textContent: model,
+    className: id === settings.provider && model === settings.models[id] ? 'chosen' : '',
+    onclick: () => choose(id, model),
+  }));
+  if (note) items.unshift(el('p', { className: 'hint', textContent: note }));
+  else if (!items.length) items.push(el('p', { className: 'hint', textContent: 'No models found.' }));
+  $('model-options').replaceChildren(...items);
+}
+async function openSub(id) {
+  if (subProvider === id) return;
+  subProvider = id;
+  for (const row of $('provider-list').children) row.classList.toggle('open', row.dataset.id === id);
+  $('model-search').value = '';
+  $('model-sub').hidden = false;
+  const cached = settings.modelLists[id]?.length;
+  renderOptions(cached ? '' : 'Loading models…');
+  if (refreshed.has(id)) return;
   try {
-    const models = (await listModels(id, settings.keys[id])).sort();
-    settings.modelLists[id] = models;
-    await persist();
-    renderPicker();
-    if (!quiet) toast(`${models.length} models loaded. Click the model box to pick one.`);
+    await loadModels(id);
+    if (subProvider === id) renderOptions();
   } catch (e) {
-    if (!quiet) toast(e.message);
+    if (subProvider === id && !cached) renderOptions(e.message);
   }
+}
+async function choose(id, model) {
+  settings.provider = id;
+  settings.models[id] = model;
+  closeMenu(); renderModelButton();
+  $('input').focus();
+  await persist();
 }
 
 /* ---------- profile ---------- */
@@ -57,6 +121,8 @@ function renderProfile() {
   $('me-name').textContent = name;
   paintAvatar($('me-avatar'), name, picture);
   $('greeting').textContent = name ? `Hello, ${name}` : 'Hello';
+  $('settings-name').textContent = name;
+  paintAvatar($('settings-avatar'), name, picture);
 }
 function openProfile() {
   draftPicture = settings.profile?.picture || '';
@@ -167,14 +233,12 @@ function renderMessages() {
 /* ---------- sending ---------- */
 function ready() {
   if (active) { toast('Wait for the current reply, or press Stop.'); return false; }
-  const id = settings.provider;
-  if (!settings.keys[id]?.key && !PROVIDERS[id].keyOptional) { openSettings(); toast(`Add your ${PROVIDERS[id].name} API key to start.`); return false; }
-  if (!$('model').value.trim()) { $('model').focus(); toast('Choose a model first. Press ⟳ to load the list.'); return false; }
+  if (!selectedModel()) { openMenu(); toast('Choose a model first.'); return false; }
   return true;
 }
 async function generate(chat) {
   const providerId = settings.provider;
-  const model = $('model').value.trim();
+  const model = selectedModel();
   const history = chat.messages.slice();
   const reply = { role: 'assistant', content: '', model };
   chat.messages.push(reply);
@@ -241,34 +305,70 @@ async function edit(index) {
   await generate(current);
 }
 
-/* ---------- settings, export, import ---------- */
-function openSettings() {
+/* ---------- settings page ---------- */
+const THEMES = { auto: 'Match device', light: 'Light', dark: 'Dark', ocean: 'Ocean', forest: 'Forest', sunset: 'Sunset', purple: 'Purple' };
+const TABS = ['models', 'themes', 'personalization'];
+
+function renderThemes() {
+  $('themes').replaceChildren(...Object.entries(THEMES).map(([id, name]) => {
+    const preview = el('span', { className: `preview ${id}` }, el('i'), el('i'), el('i'));
+    if (id !== 'auto') preview.dataset.theme = id;
+    const card = el('button', {
+      type: 'button', className: settings.theme === id ? 'chosen' : '',
+      onclick: async () => { settings.theme = id; applyTheme(); renderThemes(); await persist(); },
+    }, preview, name);
+    card.setAttribute('aria-pressed', String(settings.theme === id));
+    return card;
+  }));
+}
+async function saveKey(id) {
+  settings.keys[id] = { key: $(`key-${id}`).value.trim(), base: $(`base-${id}`).value.trim() };
+  settings.modelLists[id] = [];
+  refreshed.delete(id);
+  await persist();
+  $(`name-${id}`).textContent = PROVIDERS[id].name + (isConnected(id) ? ' ✓' : '');
+  renderModelButton();
+  if (!isConnected(id)) { toast('Saved'); return; }
+  try {
+    await loadModels(id);
+    toast(`${PROVIDERS[id].name} connected`);
+  } catch (e) {
+    toast(`Saved, but the models could not be loaded. ${e.message}`);
+  }
+}
+function fillSettings() {
   $('keys').replaceChildren(...Object.entries(PROVIDERS).map(([id, p]) => {
     const saved = settings.keys[id] || {};
-    return el('details', { open: id === settings.provider },
-      el('summary', { textContent: p.name + (saved.key ? ' ✓' : '') }),
+    return el('details', {},
+      el('summary', { id: `name-${id}`, textContent: p.name + (isConnected(id) ? ' ✓' : '') }),
       el('label', {}, p.keyOptional ? 'API key (optional)' : 'API key',
-        el('input', { type: 'password', autocomplete: 'off', value: saved.key || '', id: `key-${id}` })),
-      el('label', {}, 'Server address (change only if using a proxy)',
-        el('input', { type: 'url', value: saved.base || '', placeholder: p.base, id: `base-${id}` })));
+        el('input', { type: 'password', autocomplete: 'off', value: saved.key || '', id: `key-${id}`, onchange: () => saveKey(id) })),
+      el('label', {}, p.keyOptional ? 'Server address (enter it to connect)' : 'Server address (change only if using a proxy)',
+        el('input', { type: 'url', value: saved.base || '', placeholder: p.base, id: `base-${id}`, onchange: () => saveKey(id) })));
   }));
   $('system').value = settings.system;
   $('temperature').value = settings.temperature;
   $('max-tokens').value = settings.maxTokens;
-  $('theme').value = settings.theme;
-  $('settings').showModal();
+  renderThemes();
 }
-async function saveSettings() {
-  for (const id of Object.keys(PROVIDERS)) {
-    settings.keys[id] = { key: $(`key-${id}`).value.trim(), base: $(`base-${id}`).value.trim() };
-  }
-  Object.assign(settings, { system: $('system').value, temperature: $('temperature').value, maxTokens: $('max-tokens').value, theme: $('theme').value });
-  await persist();
-  applyTheme();
-  $('settings').close();
-  toast('Settings saved');
-  const id = settings.provider;
-  if (settings.keys[id].key) loadModels(id, true);
+// The settings page lives at #settings/<tab>, so the Back button returns to the chat.
+function route() {
+  const match = location.hash.match(/^#settings(?:\/(\w+))?$/);
+  const page = $('settings-page');
+  if (!match) { page.hidden = true; return; }
+  const tab = TABS.includes(match[1]) ? match[1] : 'models';
+  if (page.hidden) { fillSettings(); page.hidden = false; }
+  for (const b of page.querySelectorAll('[data-tab]')) b.classList.toggle('chosen', b.dataset.tab === tab);
+  for (const panel of page.querySelectorAll('[data-panel]')) panel.hidden = panel.dataset.panel !== tab;
+}
+function openSettings() {
+  closeMenu();
+  document.body.classList.remove('menu-open');
+  location.hash = 'settings/models';
+}
+function closeSettings() {
+  history.replaceState(null, '', location.pathname + location.search);
+  route();
 }
 function exportData() {
   // API keys are never included in the export.
@@ -307,8 +407,7 @@ async function init() {
   chats = await db.allChats();
   navigator.storage?.persist?.();
   applyTheme();
-  $('provider').replaceChildren(...Object.entries(PROVIDERS).map(([id, p]) => el('option', { value: id, textContent: p.name })));
-  renderPicker(); renderProfile(); renderSidebar(); renderMessages();
+  renderModelButton(); renderProfile(); renderSidebar(); renderMessages();
 
   $('me').onclick = openProfile;
   $('profile-form').onsubmit = saveProfile;
@@ -322,16 +421,15 @@ async function init() {
   }
   if (!settings.profile) openProfile();
 
-  $('provider').onchange = async e => {
-    settings.provider = e.target.value;
-    await persist(); renderPicker();
-    if (!settings.modelLists[settings.provider]?.length && settings.keys[settings.provider]?.key) loadModels(settings.provider, true);
+  $('model-btn').onclick = () => ($('model-menu').hidden ? openMenu() : closeMenu());
+  $('manage-models').onclick = openSettings;
+  $('manage-models').onpointerenter = e => {
+    if (canHover(e)) { $('model-sub').hidden = true; subProvider = null; }
   };
-  $('model').onchange = e => { settings.models[settings.provider] = e.target.value.trim(); persist(); };
-  // Clear on focus so the browser shows every model, not only ones matching the current text.
-  $('model').onfocus = e => { e.target.value = ''; };
-  $('model').onblur = e => { e.target.value = settings.models[settings.provider] || ''; };
-  $('refresh').onclick = () => loadModels();
+  $('sub-back').onclick = () => { $('model-sub').hidden = true; subProvider = null; };
+  $('model-search').oninput = () => renderOptions();
+  addEventListener('pointerdown', e => { if (!e.target.closest('#model-menu, #model-btn')) closeMenu(); });
+  addEventListener('keydown', e => { if (e.key === 'Escape') closeMenu(); });
   $('composer').onsubmit = e => { e.preventDefault(); send(); };
   $('input').oninput = grow;
   $('input').onkeydown = e => {
@@ -344,8 +442,16 @@ async function init() {
   $('menu').onclick = () => document.body.classList.toggle('menu-open');
   $('shade').onclick = () => document.body.classList.remove('menu-open');
   $('open-settings').onclick = openSettings;
-  $('save-settings').onclick = saveSettings;
-  $('close-settings').onclick = () => $('settings').close();
+  $('settings-back').onclick = closeSettings;
+  $('edit-profile').onclick = openProfile;
+  for (const b of $('settings-page').querySelectorAll('[data-tab]')) {
+    b.onclick = () => { history.replaceState(null, '', `#settings/${b.dataset.tab}`); route(); };
+  }
+  for (const [input, key] of [['system', 'system'], ['temperature', 'temperature'], ['max-tokens', 'maxTokens']]) {
+    $(input).onchange = async () => { settings[key] = $(input).value; await persist(); toast('Saved'); };
+  }
+  addEventListener('hashchange', route);
+  route();
   $('export').onclick = exportData;
   $('import').onclick = () => $('import-file').click();
   $('import-file').onchange = e => { if (e.target.files[0]) importData(e.target.files[0]); e.target.value = ''; };

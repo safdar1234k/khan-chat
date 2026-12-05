@@ -7,6 +7,9 @@ An installable chat app for many AI providers, using your own API keys. No serve
 2. Go to **Settings → Pages → Source: Deploy from a branch**, pick `main` and `/ (root)`, then Save.
 3. After a minute or two, open `https://YOUR-USERNAME.github.io/REPO-NAME/`.
 
+## First visit
+The app asks for a profile name and an optional picture. Both stay on your device. Tap your name in the sidebar to change them.
+
 ## Install
 - **Android / desktop Chrome or Edge:** use "Install app" or the install icon in the address bar.
 - **iPhone / iPad:** open in Safari, tap Share, then Add to Home Screen.

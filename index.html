@@ -9,7 +9,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/icon-192.png">
-  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="styles.css?v=3">
 </head>
 <body>
   <aside>
@@ -25,10 +25,6 @@
   <main>
     <header>
       <button id="menu" class="icon" aria-label="Menu">☰</button>
-      <select id="provider" aria-label="Provider"></select>
-      <input id="model" list="model-list" placeholder="Choose a model" aria-label="Model" autocomplete="off">
-      <datalist id="model-list"></datalist>
-      <button id="refresh" class="icon" title="Load models" aria-label="Load models">⟳</button>
     </header>
     <div id="scroller">
       <div id="welcome">
@@ -39,27 +35,58 @@
           <button type="button" data-prompt="Help me write a message about ">✍️ <b>Write</b><span>a message or email</span></button>
           <button type="button" data-prompt="Find and fix the problem in this code:&#10;">🛠️ <b>Fix</b><span>some code</span></button>
         </div>
-        <p class="hint">First time? Open Settings, paste an API key, then pick a model at the top.</p>
+        <p class="hint">First time? Open Settings, paste an API key, then press the Model button to pick a model.</p>
       </div>
       <div id="messages"></div>
     </div>
-    <form id="composer">
-      <textarea id="input" rows="1" placeholder="Write to KHAN Chat…" aria-label="Message"></textarea>
-      <button id="send" class="primary" type="submit">Send</button>
-      <button id="stop" type="button" hidden>Stop</button>
-    </form>
+    <div id="composer-wrap">
+      <div id="model-menu" hidden>
+        <div id="provider-list"></div>
+        <button type="button" id="manage-models">⚙ Manage models</button>
+        <div id="model-sub" hidden>
+          <button type="button" id="sub-back">‹ Back</button>
+          <input id="model-search" type="search" placeholder="Search models" aria-label="Search models" autocomplete="off">
+          <div id="model-options"></div>
+        </div>
+      </div>
+      <form id="composer">
+        <textarea id="input" rows="1" placeholder="Write to KHAN Chat…" aria-label="Message"></textarea>
+        <button id="model-btn" type="button" aria-haspopup="true" aria-expanded="false">Model</button>
+        <button id="send" class="primary" type="submit">Send</button>
+        <button id="stop" type="button" hidden>Stop</button>
+      </form>
+    </div>
   </main>
-  <dialog id="settings">
-    <h2>Settings</h2>
-    <p class="hint">Keys are stored only in this browser and sent only to the provider's server address. Do not save keys on a shared computer.</p>
-    <div id="keys"></div>
-    <label>System prompt (how the assistant should behave)<textarea id="system" rows="3"></textarea></label>
-    <label>Temperature (blank = model default; some models reject it)<input id="temperature" type="number" min="0" max="2" step="0.1"></label>
-    <label>Max reply tokens (blank = default)<input id="max-tokens" type="number" min="1" step="1"></label>
-    <label>Theme<select id="theme"><option value="auto">Match device</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
-    <div class="row"><button id="export">Export chats</button><button id="import">Import chats</button><input id="import-file" type="file" accept="application/json,.json" hidden></div>
-    <div class="row end"><button id="close-settings">Cancel</button><button id="save-settings" class="primary">Save</button></div>
-  </dialog>
+  <section id="settings-page" aria-label="Settings" hidden>
+    <nav>
+      <button type="button" id="settings-back">‹ Back to chat</button>
+      <h2>Settings</h2>
+      <button type="button" data-tab="models">Models</button>
+      <button type="button" data-tab="themes">Themes</button>
+      <button type="button" data-tab="personalization">Personalization</button>
+    </nav>
+    <div class="panels">
+      <div class="panel" data-panel="models">
+        <h1>Models</h1>
+        <p class="hint">Add an API key to connect a provider. Changes save automatically. Keys are stored only in this browser and sent only to the provider's server address. Do not save keys on a shared computer.</p>
+        <div id="keys"></div>
+        <label>Temperature (blank = model default; some models reject it)<input id="temperature" type="number" min="0" max="2" step="0.1"></label>
+        <label>Max reply tokens (blank = default)<input id="max-tokens" type="number" min="1" step="1"></label>
+      </div>
+      <div class="panel" data-panel="themes">
+        <h1>Themes</h1>
+        <div id="themes"></div>
+      </div>
+      <div class="panel" data-panel="personalization">
+        <h1>Personalization</h1>
+        <label>How should the assistant answer you?<textarea id="system" rows="6" placeholder="Example: Answer in simple words. Keep replies short."></textarea></label>
+        <h3>Your profile</h3>
+        <div class="row center"><span id="settings-avatar" class="avatar"></span><span id="settings-name"></span><button type="button" id="edit-profile">Change</button></div>
+        <h3>Your chats</h3>
+        <div class="row"><button type="button" id="export">Export chats</button><button type="button" id="import">Import chats</button><input id="import-file" type="file" accept="application/json,.json" hidden></div>
+      </div>
+    </div>
+  </section>
   <dialog id="profile">
     <form id="profile-form">
       <h2 id="profile-title">Welcome to KHAN Chat</h2>
@@ -70,6 +97,6 @@
     </form>
   </dialog>
   <div id="toast" role="status" hidden></div>
-  <script type="module" src="js/app.js"></script>
+  <script type="module" src="js/app.js?v=3"></script>
 </body>
 </html>

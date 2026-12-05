@@ -121,6 +121,8 @@ aside button.icon, #chat-list .title { border:0; }
 .panel label { display:block; margin:14px 0; font-size:14px; }
 .panel label > input, .panel label > textarea { display:block; width:100%; margin-top:4px; }
 .row.center { align-items:center; flex-wrap:wrap; }
+.add-model { margin:4px 0 6px; }
+.add-model input { flex:1; min-width:0; }
 #themes { display:grid; grid-template-columns:repeat(auto-fill, minmax(140px, 1fr)); gap:12px; }
 #themes button { display:flex; flex-direction:column; gap:8px; align-items:stretch; background:var(--card); }
 #themes button.chosen { outline:3px solid var(--accent); font-weight:700; }

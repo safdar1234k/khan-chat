@@ -9,7 +9,7 @@ const el = (tag, props = {}, ...children) => {
   return node;
 };
 
-let settings = { provider: 'openrouter', models: {}, modelLists: {}, keys: {}, system: '', temperature: '', maxTokens: '', theme: 'auto' };
+let settings = { provider: 'openrouter', models: {}, modelLists: {}, keys: {}, system: '', temperature: '', maxTokens: '', theme: 'auto', profile: null };
 let chats = [];
 let current = null;   // null means an unsaved new chat
 let active = null;    // { chat, controller, done } while a reply is streaming
@@ -44,6 +44,50 @@ async function loadModels(id = settings.provider, quiet = false) {
   } catch (e) {
     if (!quiet) toast(e.message);
   }
+}
+
+/* ---------- profile ---------- */
+let draftPicture = '';
+function paintAvatar(node, name, picture, empty = '?') {
+  if (picture) node.replaceChildren(el('img', { src: picture, alt: '' }));
+  else node.textContent = name?.trim()[0]?.toUpperCase() || empty;
+}
+function renderProfile() {
+  const { name = '', picture = '' } = settings.profile || {};
+  $('me-name').textContent = name;
+  paintAvatar($('me-avatar'), name, picture);
+  $('greeting').textContent = name ? `Hello, ${name}` : 'Hello';
+}
+function openProfile() {
+  draftPicture = settings.profile?.picture || '';
+  $('profile-name').value = settings.profile?.name || '';
+  $('profile-title').textContent = settings.profile ? 'Your profile' : 'Welcome to KHAN Chat';
+  $('profile-cancel').hidden = !settings.profile;
+  paintAvatar($('profile-preview'), '', draftPicture, '📷');
+  document.body.classList.remove('menu-open');
+  $('profile').showModal();
+}
+// Crop to a small square so the stored picture stays light.
+async function pickPicture(file) {
+  try {
+    const image = await createImageBitmap(file);
+    const side = Math.min(image.width, image.height);
+    const canvas = el('canvas', { width: 192, height: 192 });
+    canvas.getContext('2d').drawImage(image, (image.width - side) / 2, (image.height - side) / 2, side, side, 0, 0, 192, 192);
+    draftPicture = canvas.toDataURL('image/jpeg', 0.85);
+    paintAvatar($('profile-preview'), '', draftPicture, '📷');
+  } catch {
+    toast('That picture could not be read. Try a JPG or PNG.');
+  }
+}
+async function saveProfile(e) {
+  e.preventDefault();
+  const name = $('profile-name').value.trim();
+  if (!name) { toast('Please type your name.'); return; }
+  settings.profile = { name, picture: draftPicture };
+  await persist();
+  $('profile').close();
+  renderProfile(); renderMessages();
 }
 
 /* ---------- sidebar ---------- */
@@ -88,6 +132,13 @@ function fillBody(body, message) {
   if (message.role === 'user') body.textContent = message.content;
   else body.innerHTML = render(message.content) || (message.error ? '' : '<p class="typing">Thinking…</p>');
 }
+function who(message) {
+  const avatar = el('span', { className: 'avatar small' });
+  const mine = message.role === 'user';
+  const name = mine ? settings.profile?.name || 'You' : message.model || 'Assistant';
+  paintAvatar(avatar, mine ? name : 'K', mine ? settings.profile?.picture : '');
+  return el('div', { className: 'who' }, avatar, name);
+}
 function messageNode(message, index) {
   const body = el('div', { className: 'body' });
   fillBody(body, message);
@@ -98,7 +149,7 @@ function messageNode(message, index) {
     else actions.append(el('button', { textContent: 'Regenerate', onclick: () => regenerate(index) }));
   }
   const node = el('article', { className: message.role },
-    el('div', { className: 'who', textContent: message.role === 'user' ? 'You' : message.model || 'Assistant' }), body);
+    who(message), body);
   if (message.error) node.append(el('div', { className: 'error', textContent: message.error }));
   node.append(actions);
   return node;
@@ -257,7 +308,19 @@ async function init() {
   navigator.storage?.persist?.();
   applyTheme();
   $('provider').replaceChildren(...Object.entries(PROVIDERS).map(([id, p]) => el('option', { value: id, textContent: p.name })));
-  renderPicker(); renderSidebar(); renderMessages();
+  renderPicker(); renderProfile(); renderSidebar(); renderMessages();
+
+  $('me').onclick = openProfile;
+  $('profile-form').onsubmit = saveProfile;
+  $('profile-picture').onchange = e => { if (e.target.files[0]) pickPicture(e.target.files[0]); e.target.value = ''; };
+  $('profile-cancel').onclick = () => $('profile').close();
+  // The first-visit screen stays until a name is saved.
+  $('profile').oncancel = e => { if (!settings.profile) e.preventDefault(); };
+  $('profile').onclose = () => { if (!settings.profile) openProfile(); };
+  for (const button of document.querySelectorAll('.starters button')) {
+    button.onclick = () => { $('input').value = button.dataset.prompt; grow(); $('input').focus(); };
+  }
+  if (!settings.profile) openProfile();
 
   $('provider').onchange = async e => {
     settings.provider = e.target.value;

@@ -1,5 +1,5 @@
 // Network first so updates arrive; cached copy when offline. API calls are never cached.
-const CACHE = 'khanchat-v1';
+const CACHE = 'khanchat-v2';
 const FILES = ['./', 'index.html', 'styles.css', 'manifest.webmanifest', 'js/app.js', 'js/db.js', 'js/providers.js', 'js/markdown.js', 'icons/icon-192.png', 'icons/icon-512.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(

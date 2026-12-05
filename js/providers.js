@@ -1,0 +1,149 @@
+// One adapter per API style. Every provider exposes listModels() and stream().
+export const PROVIDERS = {
+  anthropic:  { name: 'Claude (Anthropic)', type: 'anthropic', base: 'https://api.anthropic.com/v1' },
+  openai:     { name: 'OpenAI (ChatGPT)',   type: 'openai', base: 'https://api.openai.com/v1', maxField: 'max_completion_tokens' },
+  gemini:     { name: 'Google Gemini',      type: 'gemini', base: 'https://generativelanguage.googleapis.com/v1beta' },
+  deepseek:   { name: 'DeepSeek',           type: 'openai', base: 'https://api.deepseek.com' },
+  meta:       { name: 'Meta',               type: 'openai', base: 'https://api.meta.ai/v1' },
+  openrouter: { name: 'OpenRouter (many models)', type: 'openai', base: 'https://openrouter.ai/api/v1' },
+  groq:       { name: 'Groq',               type: 'openai', base: 'https://api.groq.com/openai/v1' },
+  together:   { name: 'Together AI',        type: 'openai', base: 'https://api.together.xyz/v1' },
+  mistral:    { name: 'Mistral',            type: 'openai', base: 'https://api.mistral.ai/v1' },
+  xai:        { name: 'xAI (Grok)',         type: 'openai', base: 'https://api.x.ai/v1' },
+  custom:     { name: 'Custom / local (OpenAI-compatible)', type: 'openai', base: 'http://localhost:11434/v1', keyOptional: true },
+};
+
+async function request(url, options) {
+  let res;
+  try {
+    res = await fetch(url, options);
+  } catch (e) {
+    if (e.name === 'AbortError') throw e;
+    throw new Error('Could not reach the provider. Check your internet connection. The provider may also be blocking direct browser calls (CORS); try OpenRouter, or set a proxy address in Settings.');
+  }
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    let detail = text;
+    try { const j = JSON.parse(text); detail = j.error?.message || j.message || text; } catch {}
+    throw new Error(`Error ${res.status}: ${String(detail).slice(0, 400) || res.statusText}`);
+  }
+  return res;
+}
+
+// Parses a Server-Sent Events response into JSON objects.
+async function* sse(res) {
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  while (true) {
+    const { value, done } = await reader.read();
+    buffer += done ? decoder.decode() + '\n' : decoder.decode(value, { stream: true });
+    const lines = buffer.split('\n');
+    buffer = lines.pop();
+    for (const line of lines) {
+      if (!line.startsWith('data:')) continue;
+      const data = line.slice(5).trim();
+      if (!data || data === '[DONE]') continue;
+      let json;
+      try { json = JSON.parse(data); } catch { continue; }
+      if (json.error) throw new Error(json.error.message || 'The provider reported an error.');
+      yield json;
+    }
+    if (done) return;
+  }
+}
+
+// Drop empty turns and merge neighbours with the same role.
+function clean(messages) {
+  const out = [];
+  for (const m of messages) {
+    if (!m.content) continue;
+    const last = out.at(-1);
+    if (last?.role === m.role) last.content += '\n\n' + m.content;
+    else out.push({ role: m.role, content: m.content });
+  }
+  return out;
+}
+
+const hasTemp = t => t !== '' && t !== null && t !== undefined;
+
+const adapters = {
+  openai: {
+    headers: key => ({ 'content-type': 'application/json', ...(key && { authorization: `Bearer ${key}` }) }),
+    async listModels({ base, key }) {
+      const j = await (await request(`${base}/models`, { headers: this.headers(key) })).json();
+      return (Array.isArray(j) ? j : j.data || []).map(m => m.id);
+    },
+    async *stream({ base, key, model, messages, system, temperature, maxTokens, maxField, signal }) {
+      const body = {
+        model, stream: true,
+        messages: [...(system ? [{ role: 'system', content: system }] : []), ...clean(messages)],
+      };
+      if (hasTemp(temperature)) body.temperature = Number(temperature);
+      if (maxTokens) body[maxField || 'max_tokens'] = Number(maxTokens);
+      const res = await request(`${base}/chat/completions`, { method: 'POST', headers: this.headers(key), body: JSON.stringify(body), signal });
+      for await (const j of sse(res)) {
+        const text = j.choices?.[0]?.delta?.content;
+        if (text) yield text;
+      }
+    },
+  },
+  anthropic: {
+    headers: key => ({
+      'content-type': 'application/json', 'x-api-key': key,
+      'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true',
+    }),
+    async listModels({ base, key }) {
+      const j = await (await request(`${base}/models?limit=1000`, { headers: this.headers(key) })).json();
+      return j.data.map(m => m.id);
+    },
+    async *stream({ base, key, model, messages, system, temperature, maxTokens, signal }) {
+      const body = { model, stream: true, max_tokens: Number(maxTokens) || 4096, messages: clean(messages) };
+      if (system) body.system = system;
+      if (hasTemp(temperature)) body.temperature = Math.min(Number(temperature), 1);
+      const res = await request(`${base}/messages`, { method: 'POST', headers: this.headers(key), body: JSON.stringify(body), signal });
+      for await (const j of sse(res)) {
+        if (j.type === 'content_block_delta' && j.delta?.type === 'text_delta') yield j.delta.text;
+      }
+    },
+  },
+  gemini: {
+    headers: key => ({ 'content-type': 'application/json', 'x-goog-api-key': key }),
+    async listModels({ base, key }) {
+      const j = await (await request(`${base}/models?pageSize=1000`, { headers: this.headers(key) })).json();
+      return (j.models || [])
+        .filter(m => m.supportedGenerationMethods?.includes('generateContent'))
+        .map(m => m.name.replace(/^models\//, ''));
+    },
+    async *stream({ base, key, model, messages, system, temperature, maxTokens, signal }) {
+      const body = { contents: clean(messages).map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })) };
+      if (system) body.systemInstruction = { parts: [{ text: system }] };
+      const config = {};
+      if (hasTemp(temperature)) config.temperature = Number(temperature);
+      if (maxTokens) config.maxOutputTokens = Number(maxTokens);
+      body.generationConfig = config;
+      const res = await request(`${base}/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`, { method: 'POST', headers: this.headers(key), body: JSON.stringify(body), signal });
+      for await (const j of sse(res)) {
+        for (const part of j.candidates?.[0]?.content?.parts || []) {
+          if (part.text && !part.thought) yield part.text;
+        }
+      }
+    },
+  },
+};
+
+function resolve(id, config = {}) {
+  const p = PROVIDERS[id];
+  const key = (config.key || '').trim();
+  if (!key && !p.keyOptional) throw new Error(`Add your ${p.name} API key in Settings first.`);
+  const base = (config.base || p.base).trim().replace(/\/+$/, '');
+  return { adapter: adapters[p.type], opts: { base, key, maxField: p.maxField } };
+}
+export function listModels(id, config) {
+  const { adapter, opts } = resolve(id, config);
+  return adapter.listModels(opts);
+}
+export function streamChat(id, config, params) {
+  const { adapter, opts } = resolve(id, config);
+  return adapter.stream({ ...opts, ...params });
+}

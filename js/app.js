@@ -9,7 +9,7 @@ const el = (tag, props = {}, ...children) => {
   return node;
 };
 
-let settings = { provider: 'openrouter', models: {}, modelLists: {}, keys: {}, system: '', temperature: '', maxTokens: '', theme: 'auto', profile: null };
+let settings = { provider: 'openrouter', models: {}, modelLists: {}, keys: {}, system: '', temperature: '', maxTokens: '', theme: 'auto', profile: null, customModels: {} };
 let chats = [];
 let current = null;   // null means an unsaved new chat
 let active = null;    // { chat, controller, done } while a reply is streaming
@@ -74,7 +74,7 @@ function openMenu() {
 function renderOptions(note) {
   const id = subProvider;
   if (!id) return;
-  const all = settings.modelLists[id] || [];
+  const all = [...new Set([...(settings.customModels[id] || []), ...(settings.modelLists[id] || [])])];
   const q = $('model-search').value.trim().toLowerCase();
   const shown = all.filter(m => m.toLowerCase().includes(q));
   const items = shown.map(model => el('button', {
@@ -336,6 +336,25 @@ async function saveKey(id) {
     toast(`Saved, but the models could not be loaded. ${e.message}`);
   }
 }
+async function addModel(id) {
+  const input = $(`add-${id}`);
+  const name = input.value.trim();
+  if (!name) { toast('Type a model name first.'); return; }
+  const names = settings.customModels[id] || [];
+  if (!names.includes(name)) settings.customModels[id] = [...names, name];
+  input.value = '';
+  await persist();
+  toast(isConnected(id) ? `${name} added` : `${name} added. Connect ${PROVIDERS[id].name} to use it.`);
+}
+function addModelField(id) {
+  const input = el('input', {
+    id: `add-${id}`, autocomplete: 'off', spellcheck: false,
+    onkeydown: e => { if (e.key === 'Enter') { e.preventDefault(); addModel(id); } },
+  });
+  return el('div', {},
+    el('label', { htmlFor: `add-${id}`, textContent: 'Add model by name' }),
+    el('div', { className: 'row add-model' }, input, el('button', { type: 'button', textContent: 'Add', onclick: () => addModel(id) })));
+}
 function fillSettings() {
   $('keys').replaceChildren(...Object.entries(PROVIDERS).map(([id, p]) => {
     const saved = settings.keys[id] || {};
@@ -344,7 +363,8 @@ function fillSettings() {
       el('label', {}, p.keyOptional ? 'API key (optional)' : 'API key',
         el('input', { type: 'password', autocomplete: 'off', value: saved.key || '', id: `key-${id}`, onchange: () => saveKey(id) })),
       el('label', {}, p.keyOptional ? 'Server address (enter it to connect)' : 'Server address (change only if using a proxy)',
-        el('input', { type: 'url', value: saved.base || '', placeholder: p.base, id: `base-${id}`, onchange: () => saveKey(id) })));
+        el('input', { type: 'url', value: saved.base || '', placeholder: p.base, id: `base-${id}`, onchange: () => saveKey(id) })),
+      addModelField(id));
   }));
   $('system').value = settings.system;
   $('temperature').value = settings.temperature;

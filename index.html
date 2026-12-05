@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src https: http://localhost:* http://127.0.0.1:*; object-src 'none'; base-uri 'none'; form-action 'self'">
+  <meta name="theme-color" content="#4f46e5">
+  <title>KHAN Chat</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <aside>
+    <button id="new-chat" class="primary">+ New chat</button>
+    <input id="search" type="search" placeholder="Search chats" aria-label="Search chats">
+    <ul id="chat-list"></ul>
+    <button id="install" hidden>Install app</button>
+    <button id="open-settings">⚙ Settings</button>
+  </aside>
+  <div id="shade"></div>
+  <main>
+    <header>
+      <button id="menu" class="icon" aria-label="Menu">☰</button>
+      <select id="provider" aria-label="Provider"></select>
+      <input id="model" list="model-list" placeholder="Choose a model" aria-label="Model" autocomplete="off">
+      <datalist id="model-list"></datalist>
+      <button id="refresh" class="icon" title="Load models" aria-label="Load models">⟳</button>
+    </header>
+    <div id="scroller">
+      <div id="welcome">
+        <h1>How can I help?</h1>
+        <ol>
+          <li>Open <b>Settings</b> and paste an API key.</li>
+          <li>Pick a provider and model at the top.</li>
+          <li>Type your message below.</li>
+        </ol>
+      </div>
+      <div id="messages"></div>
+    </div>
+    <form id="composer">
+      <textarea id="input" rows="1" placeholder="Message" aria-label="Message"></textarea>
+      <button id="send" class="primary" type="submit">Send</button>
+      <button id="stop" type="button" hidden>Stop</button>
+    </form>
+  </main>
+  <dialog id="settings">
+    <h2>Settings</h2>
+    <p class="hint">Keys are stored only in this browser and sent only to the provider's server address. Do not save keys on a shared computer.</p>
+    <div id="keys"></div>
+    <label>System prompt (how the assistant should behave)<textarea id="system" rows="3"></textarea></label>
+    <label>Temperature (blank = model default; some models reject it)<input id="temperature" type="number" min="0" max="2" step="0.1"></label>
+    <label>Max reply tokens (blank = default)<input id="max-tokens" type="number" min="1" step="1"></label>
+    <label>Theme<select id="theme"><option value="auto">Match device</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
+    <div class="row"><button id="export">Export chats</button><button id="import">Import chats</button><input id="import-file" type="file" accept="application/json,.json" hidden></div>
+    <div class="row end"><button id="close-settings">Cancel</button><button id="save-settings" class="primary">Save</button></div>
+  </dialog>
+  <div id="toast" role="status" hidden></div>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

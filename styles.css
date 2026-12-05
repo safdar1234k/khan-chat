@@ -1,5 +1,5 @@
-:root { --bg:#fff; --side:#f4f4f6; --text:#1c1c21; --muted:#6b6b76; --line:#e2e2e8; --accent:#4f46e5; --bubble:#eeedfc; --code:#f6f6f9; }
-:root[data-theme="dark"] { --bg:#17171b; --side:#101013; --text:#ececf1; --muted:#9a9aa6; --line:#2e2e36; --accent:#6d64f5; --bubble:#2a2850; --code:#0e0e11; color-scheme:dark; }
+:root { --bg:#fbfaf6; --side:#0f3d36; --side-text:#eef6f3; --text:#1d2422; --muted:#66716d; --line:#e0ddd2; --accent:#0f6b5c; --gold:#e3a72f; --card:#fff; --bubble:#e7f1ee; --code:#f3f1ea; }
+:root[data-theme="dark"] { --bg:#101a18; --side:#0a2621; --text:#e8eeec; --muted:#93a29d; --line:#26403a; --accent:#17806e; --card:#16241f; --bubble:#17332d; --code:#0b1311; color-scheme:dark; }
 * { box-sizing:border-box; }
 [hidden] { display:none !important; }
 body { margin:0; height:100vh; height:100dvh; display:flex; overflow:hidden; background:var(--bg); color:var(--text); font:16px/1.55 system-ui, sans-serif; }
@@ -7,7 +7,7 @@ button, input, select, textarea { font:inherit; color:inherit; background:var(--
 button { cursor:pointer; }
 button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
 button.icon { border:0; background:none; padding:6px 8px; }
-aside { width:270px; flex:none; display:flex; flex-direction:column; gap:8px; padding:12px; background:var(--side); border-right:1px solid var(--line); }
+aside { width:270px; flex:none; display:flex; flex-direction:column; gap:8px; padding:12px; background:var(--side); color:var(--side-text); }
 #chat-list { list-style:none; margin:0; padding:0; flex:1; overflow-y:auto; }
 #chat-list li { display:flex; align-items:center; border-radius:8px; }
 #chat-list li.selected { background:var(--bubble); }
@@ -54,3 +54,31 @@ details { border:1px solid var(--line); border-radius:8px; padding:8px 12px; mar
   #menu { display:block; }
   input, select, textarea { font-size:16px; }
 }
+
+/* KHAN Chat look */
+.brand { display:flex; align-items:center; gap:10px; font-weight:700; font-size:20px; padding:4px 2px 8px; }
+.brand img { width:32px; height:32px; border-radius:50%; }
+aside button, aside input { background:transparent; color:inherit; border-color:#ffffff30; }
+aside input::placeholder { color:#b9ccc6; }
+aside button.primary { background:var(--gold); border-color:var(--gold); color:#211a06; font-weight:600; }
+aside button.icon, #chat-list .title { border:0; }
+#chat-list li.selected { background:#ffffff1c; }
+#me { display:flex; align-items:center; gap:10px; text-align:left; }
+#me-name { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.avatar { display:inline-flex; flex:none; align-items:center; justify-content:center; width:34px; height:34px; border-radius:50%; overflow:hidden; background:var(--gold); color:#211a06; font-weight:700; }
+.avatar img { width:100%; height:100%; object-fit:cover; }
+.avatar.small { width:24px; height:24px; font-size:12px; }
+.avatar.big { width:96px; height:96px; font-size:36px; }
+.who { display:flex; align-items:center; gap:8px; }
+#welcome h1 { font-family:Georgia, serif; font-size:clamp(28px, 5vw, 40px); margin-bottom:4px; overflow-wrap:anywhere; }
+.starters { display:grid; grid-template-columns:repeat(3, 1fr); gap:10px; margin:22px 0; }
+.starters button { display:flex; flex-direction:column; align-items:flex-start; gap:2px; text-align:left; background:var(--card); border-top:3px solid var(--gold); padding:12px; }
+.starters b { color:var(--text); } .starters span { color:var(--muted); font-size:14px; }
+#composer { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:8px; width:calc(100% - 24px); margin-bottom:calc(12px + env(safe-area-inset-bottom)); }
+#composer:focus-within { border-color:var(--accent); }
+#input { border:0; background:transparent; outline:0; }
+.picker { display:flex !important; flex-direction:column; align-items:center; gap:8px; cursor:pointer; }
+.picker input { position:absolute; width:1px; height:1px; opacity:0; }
+.picker { position:relative; }
+.picker:focus-within .avatar { outline:3px solid var(--accent); outline-offset:2px; }
+@media (max-width:520px) { .starters { grid-template-columns:1fr; } #welcome { padding-top:3vh; } }

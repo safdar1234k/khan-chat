@@ -12,8 +12,11 @@ const el = (tag, props = {}, ...children) => {
 let settings = { provider: 'openrouter', models: {}, modelLists: {}, keys: {}, system: '', temperature: '', maxTokens: '', theme: 'auto', profile: null, customModels: {}, reasoningModels: {}, effort: 'medium', mode: 'manual', voice: '', speechLang: '' };
 let chats = [];
 let current = null;   // null means an unsaved new chat
+let temporary = false;   // true while a temporary chat is open or about to start
 let active = null;    // { chat, controller, done } while a reply is streaming
 
+// Temporary chats are never written to the device.
+const store = chat => (chat.temp ? Promise.resolve() : db.saveChat(chat));
 const persist = () => db.setKV('settings', settings);
 const newId = () => crypto.randomUUID();
 
@@ -125,7 +128,7 @@ function renderProfile() {
   const { name = '', picture = '' } = settings.profile || {};
   $('me-name').textContent = name;
   paintAvatar($('me-avatar'), name, picture);
-  $('greeting').textContent = name ? `Hello, ${name}` : 'Hello';
+  renderTemporary();
   $('settings-name').textContent = name;
   paintAvatar($('settings-avatar'), name, picture);
 }
@@ -358,6 +361,24 @@ function openVoiceOptions() {
     picker('Your speaking language', 'speechLang', Object.entries(LANGUAGES)));
 }
 
+/* ---------- temporary chat ---------- */
+function renderTemporary() {
+  const name = settings.profile?.name;
+  $('greeting').textContent = temporary ? 'Temporary chat' : name ? `Hello, ${name}` : 'Hello';
+  $('temp-note').hidden = !temporary;
+  $('temp-pill').hidden = !(temporary || current?.temp);
+  $('temp-chat').setAttribute('aria-pressed', String(temporary));
+}
+function toggleTemporary() {
+  if (active?.chat.temp) active.controller.abort();
+  stopVoice();
+  temporary = !temporary;
+  current = null;   // leaving a temporary chat discards it
+  document.body.classList.remove('menu-open');
+  renderSidebar(); renderMessages(); renderTemporary();
+  $('input').focus();
+}
+
 /* ---------- sidebar ---------- */
 function renderSidebar() {
   const q = $('search').value.trim().toLowerCase();
@@ -371,10 +392,12 @@ function renderSidebar() {
   )));
 }
 function select(chat) {
+  if (active?.chat.temp && active.chat !== chat) active.controller.abort();
   stopVoice();
+  if (chat) temporary = false;
   current = chat;
   document.body.classList.remove('menu-open');
-  renderSidebar(); renderMessages();
+  renderSidebar(); renderMessages(); renderTemporary();
 }
 async function rename(chat) {
   const title = prompt('Rename chat', chat.title)?.trim();
@@ -398,6 +421,7 @@ async function copy(text) {
   try { await navigator.clipboard.writeText(text); toast('Copied'); }
   catch { toast('Copy failed. Select the text and copy it manually.'); }
 }
+const isLive = message => active?.reply === message;
 function fillBody(body, message) {
   if (message.role === 'user') {
     const files = (message.files || []).map(f => f.kind === 'image'
@@ -405,7 +429,13 @@ function fillBody(body, message) {
       : el('span', { className: 'chip', textContent: f.name }));
     body.replaceChildren(...(files.length ? [el('div', { className: 'files' }, ...files)] : []), message.content);
   }
-  else body.innerHTML = render(message.content) || (message.error ? '' : '<p class="typing">Thinking…</p>');
+  else {
+    body.innerHTML = render(message.content) || (message.error || !isLive(message) ? '' :
+      `<p class="typing"><span class="wave"><i></i><i></i><i></i></span><span class="shimmer">${message.slow ? 'Still connecting…' : 'Thinking'}</span></p>`);
+    if (message.content && isLive(message)) {
+      body.insertAdjacentHTML('beforeend', '<div class="live"><span class="wave"><i></i><i></i><i></i></span><span class="shimmer">Writing</span></div>');
+    }
+  }
 }
 function who(message) {
   const avatar = el('span', { className: 'avatar small' });
@@ -421,11 +451,11 @@ function messageNode(message, index) {
     el('button', { textContent: 'Copy', onclick: () => copy(message.content) }));
   if (!active) {
     if (message.role === 'user') actions.append(el('button', { textContent: 'Edit', onclick: () => edit(index) }));
-    else actions.append(el('button', { textContent: 'Regenerate', onclick: () => regenerate(index) }));
+    else actions.append(el('button', { textContent: message.content ? 'Regenerate' : 'Retry', onclick: () => regenerate(index) }));
   }
   const node = el('article', { className: message.role },
     who(message), body);
-  if (message.error) node.append(el('div', { className: 'error', textContent: message.error }));
+  if (message.error) node.append(el('div', { className: 'error', textContent: message.content ? message.error : `${message.error} This message will not be sent again unless you press Retry.` }));
   node.append(actions);
   return node;
 }
@@ -445,16 +475,25 @@ function ready() {
   if (!selectedModel()) { openMenu(); toast('Choose a model first.'); return false; }
   return true;
 }
+// A turn that got no reply is never sent again by itself; only Retry sends it.
+function sendable(list) {
+  const out = [];
+  for (const m of list) {
+    if (m.role === 'assistant' && !m.content) { if (out.at(-1)?.role === 'user') out.pop(); continue; }
+    out.push(m);
+  }
+  return out;
+}
 async function generate(chat) {
   const providerId = settings.provider;
   const model = selectedModel();
-  const history = chat.messages.slice();
+  const history = sendable(chat.messages);
   const reply = { role: 'assistant', content: '', model };
   chat.messages.push(reply);
   chat.updated = Date.now();
   const controller = new AbortController();
   let finish;
-  active = { chat, controller, done: new Promise(r => (finish = r)) };
+  active = { chat, controller, reply, done: new Promise(r => (finish = r)) };
   renderSidebar(); renderMessages();
 
   let queued = false;
@@ -468,8 +507,9 @@ async function generate(chat) {
     fillBody(body, reply);
     if (atBottom) s.scrollTop = s.scrollHeight;
   };
+  const slowTimer = setTimeout(() => { if (!reply.content) { reply.slow = true; paint(); } }, 10000);
   try {
-    await db.saveChat(chat);
+    await store(chat);
     const stream = streamChat(providerId, settings.keys[providerId], {
       model, messages: history, system: settings.system,
       temperature: settings.temperature, maxTokens: settings.maxTokens, signal: controller.signal,
@@ -483,8 +523,10 @@ async function generate(chat) {
   } catch (e) {
     reply.error = e.name === 'AbortError' ? 'Stopped.' : e.message;
   } finally {
+    clearTimeout(slowTimer);
+    delete reply.slow;
     active = null;
-    try { await db.saveChat(chat); } catch { toast('Could not save. Your device storage may be full.'); }
+    try { await store(chat); } catch { toast('Could not save. Your device storage may be full.'); }
     finish();
     renderSidebar(); renderMessages();
   }
@@ -494,10 +536,10 @@ async function send() {
   const text = $('input').value.trim();
   if ((!text && !pending.length) || !ready()) return;
   const message = { role: 'user', content: text, ...(pending.length && { files: pending }) };
-  if (!canRead([...(current?.messages || []), message])) return;
+  if (!canRead(sendable([...(current?.messages || []), message]))) return;
   if (!current) {
-    current = { id: newId(), title: (text || pending[0].name).slice(0, 48), messages: [], created: Date.now(), updated: Date.now() };
-    chats.push(current);
+    current = { id: newId(), title: (text || pending[0].name).slice(0, 48), messages: [], created: Date.now(), updated: Date.now(), ...(temporary && { temp: true }) };
+    if (!temporary) chats.push(current);
   }
   current.messages.push(message);
   pending = [];
@@ -689,7 +731,8 @@ async function init() {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !matchMedia('(pointer: coarse)').matches) { e.preventDefault(); send(); }
   };
   $('stop').onclick = () => active?.controller.abort();
-  $('new-chat').onclick = () => { select(null); $('input').focus(); };
+  $('new-chat').onclick = () => { temporary = false; select(null); $('input').focus(); };
+  $('temp-chat').onclick = toggleTemporary;
   $('search').oninput = renderSidebar;
   $('menu').onclick = () => document.body.classList.toggle('menu-open');
   $('shade').onclick = () => document.body.classList.remove('menu-open');

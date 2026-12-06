@@ -9,7 +9,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/icon-192.png">
-  <link rel="stylesheet" href="styles.css?v=9">
+  <link rel="stylesheet" href="styles.css?v=10">
 </head>
 <body>
   <aside>
@@ -90,6 +90,7 @@
       <button type="button" data-tab="themes">Themes</button>
       <button type="button" data-tab="personalization">Personalization</button>
       <button type="button" data-tab="usage">Usage</button>
+      <button type="button" data-tab="download" id="tab-download">Download</button>
     </nav>
     <div class="panels">
       <div class="panel" data-panel="models">
@@ -113,6 +114,13 @@
         <p class="hint">KHAN Chat does not know current prices. Type the price per 1 million tokens from your provider's pricing page. OpenRouter prices fill in by themselves.</p>
         <div id="usage-prices"></div>
         <div class="row"><button type="button" id="clear-usage">Clear usage history</button></div>
+      </div>
+      <div class="panel" data-panel="download">
+        <h1>Download</h1>
+        <p class="hint">Get KHAN Chat as a desktop app. It runs in its own window and sends requests straight to your providers. Chats and keys stay on that computer, separate from this website. Use Export and Import in Personalization to move them.</p>
+        <div id="dl-main" class="dl-main"></div>
+        <h3>All downloads</h3>
+        <div id="dl-others"></div>
       </div>
       <div class="panel" data-panel="themes">
         <h1>Themes</h1>
@@ -143,6 +151,6 @@
     </form>
   </dialog>
   <div id="toast" role="status" hidden></div>
-  <script type="module" src="js/app.js?v=9"></script>
+  <script type="module" src="js/app.js?v=10"></script>
 </body>
 </html>

@@ -254,3 +254,6 @@ button.danger { color:#d33; }
 @media (max-width:860px) { .pj-grid { grid-template-columns:1fr; } }
 @media (max-width:520px) { .price-row { grid-template-columns:1fr 1fr; } .price-row > span { grid-column:1 / -1; } }
 body.view-projects #chat-usage { display:none; }
+.dl-main { margin:12px 0 18px; }
+.dl-btn { display:inline-block; padding:12px 18px; border-radius:10px; background:var(--accent, #c96442); color:#fff !important; text-decoration:none; font-weight:600; }
+#dl-others a { color:inherit; overflow-wrap:anywhere; }

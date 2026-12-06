@@ -1,6 +1,6 @@
-import * as db from './db.js?v=9';
-import { PROVIDERS, listModels, streamChat, supportsEffort } from './providers.js?v=9';
-import { estimateTokens, fmtTokens, fmtCost, priceKey, priceFor, costOf, summarize, chartSVG } from './usage.js?v=9';
+import * as db from './db.js?v=10';
+import { PROVIDERS, listModels, streamChat, supportsEffort } from './providers.js?v=10';
+import { estimateTokens, fmtTokens, fmtCost, priceKey, priceFor, costOf, summarize, chartSVG } from './usage.js?v=10';
 import { render } from './markdown.js';
 
 const $ = id => document.getElementById(id);
@@ -607,7 +607,7 @@ async function edit(index) {
 
 /* ---------- settings page ---------- */
 const THEMES = { auto: 'Match device', light: 'Light', dark: 'Dark', ocean: 'Ocean', forest: 'Forest', sunset: 'Sunset', purple: 'Purple' };
-const TABS = ['models', 'themes', 'personalization', 'usage'];
+const TABS = ['models', 'themes', 'personalization', 'usage', 'download'];
 
 function renderThemes() {
   $('themes').replaceChildren(...Object.entries(THEMES).map(([id, name]) => {
@@ -686,6 +686,80 @@ function route() {
   for (const b of page.querySelectorAll('[data-tab]')) b.classList.toggle('chosen', b.dataset.tab === tab);
   for (const panel of page.querySelectorAll('[data-panel]')) panel.hidden = panel.dataset.panel !== tab;
   if (tab === 'usage') renderUsage();
+  if (tab === 'download') renderDownload();
+}
+
+// ---------- Desktop download ----------
+const RELEASES_URL = 'https://github.com/safdar1234k/khan-chat/releases';
+let releaseCache = null;
+function detectOS() {
+  const ua = navigator.userAgent || '';
+  const plat = navigator.userAgentData?.platform || navigator.platform || '';
+  if (/android/i.test(ua)) return 'android';
+  if (/iphone|ipad|ipod/i.test(ua)) return 'ios';
+  if (/win/i.test(plat) || /windows/i.test(ua)) return 'windows';
+  if (/mac/i.test(plat) || /mac os/i.test(ua)) return 'mac';
+  if (/linux|x11|cros/i.test(plat + ua)) return 'linux';
+  return 'unknown';
+}
+const OS_NAMES = { windows: 'Windows', mac: 'Mac', linux: 'Linux' };
+const OS_PICK = { windows: [/x64-setup\.exe$/i, /\.msi$/i], mac: [/\.dmg$/i], linux: [/\.AppImage$/i, /\.deb$/i, /\.rpm$/i] };
+function osOfAsset(name) {
+  if (/\.(exe|msi)$/i.test(name)) return 'windows';
+  if (/\.dmg$/i.test(name)) return 'mac';
+  if (/\.(AppImage|deb|rpm)$/i.test(name)) return 'linux';
+  return null;
+}
+function assetSize(a) { return (a.size / 1048576).toFixed(a.size < 10485760 ? 1 : 0) + ' MB'; }
+async function renderDownload() {
+  const main = $('dl-main'), others = $('dl-others');
+  main.textContent = 'Looking for the latest version...'; others.textContent = '';
+  const os = detectOS();
+  try {
+    if (!releaseCache) {
+      const res = await fetch('https://api.github.com/repos/safdar1234k/khan-chat/releases/latest', { headers: { Accept: 'application/vnd.github+json' } });
+      if (!res.ok) throw new Error('status ' + res.status);
+      releaseCache = await res.json();
+    }
+    const assets = (releaseCache.assets || []).filter(a => osOfAsset(a.name));
+    main.textContent = '';
+    let mine = null;
+    for (const rx of OS_PICK[os] || []) { mine = assets.find(a => rx.test(a.name)); if (mine) break; }
+    const note = document.createElement('p');
+    if (mine) {
+      const a = document.createElement('a');
+      a.className = 'dl-btn'; a.href = mine.browser_download_url;
+      a.textContent = `Download for ${OS_NAMES[os]} (${assetSize(mine)})`;
+      main.append(a);
+      note.className = 'hint';
+      note.textContent = os === 'mac'
+        ? 'This Mac version is for Apple Silicon (M1 or later). It is not signed, so right-click the app and choose Open the first time.'
+        : os === 'windows' ? 'It is not signed, so Windows may say "Windows protected your PC". Choose More info, then Run anyway.' : 'Make the AppImage runnable first: right-click it, open Properties, and allow running it as a program.';
+    } else {
+      note.className = 'hint';
+      note.textContent = os === 'android' || os === 'ios'
+        ? 'The desktop app is for Windows, Mac and Linux. On your phone, install this website from your browser menu instead (Add to Home screen).'
+        : 'We could not tell which system you use. Choose a file below.';
+    }
+    main.append(note);
+    const list = document.createElement('div');
+    for (const a of assets) {
+      const row = document.createElement('div'); row.className = 'mrow';
+      const l = document.createElement('a'); l.href = a.browser_download_url; l.textContent = a.name;
+      const s = document.createElement('span'); s.className = 'meta'; s.textContent = `${OS_NAMES[osOfAsset(a.name)]} · ${assetSize(a)}`;
+      row.append(l, s); list.append(row);
+    }
+    others.append(list);
+    const v = document.createElement('p'); v.className = 'hint';
+    v.textContent = `Latest version: ${releaseCache.tag_name.replace(/^desktop-/, '')}`;
+    others.append(v);
+  } catch {
+    main.textContent = '';
+    const p = document.createElement('p'); p.className = 'hint';
+    p.textContent = 'Could not load the download list right now. ';
+    const a = document.createElement('a'); a.href = RELEASES_URL; a.textContent = 'Open the downloads page'; a.className = 'dl-btn';
+    main.append(p, a);
+  }
 }
 function openSettings() {
   stopVoice(); closePop();
@@ -1085,6 +1159,7 @@ async function init() {
   addEventListener('beforeinstallprompt', e => { e.preventDefault(); installPrompt = e; $('install').hidden = false; });
   $('install').onclick = async () => { await installPrompt.prompt(); $('install').hidden = true; };
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
+  if (window.__TAURI__) $('tab-download').hidden = true;
   if ('serviceWorker' in navigator && !window.__TAURI__) navigator.serviceWorker.register('./sw.js');
 }
 init().catch(e => toast(`The app could not start: ${e.message}`));

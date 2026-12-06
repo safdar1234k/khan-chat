@@ -9,13 +9,14 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/icon-192.png">
-  <link rel="stylesheet" href="styles.css?v=6">
+  <link rel="stylesheet" href="styles.css?v=8">
 </head>
 <body>
   <aside>
     <div class="brand"><img src="icons/icon-192.png" alt="">KHAN Chat</div>
     <button id="new-chat" class="primary">+ Start a chat</button>
     <input id="search" type="search" placeholder="Search chats" aria-label="Search chats">
+    <button id="projects-btn" type="button">📁 Projects</button>
     <ul id="chat-list"></ul>
     <button id="install" hidden>Install app</button>
     <button id="me" title="Edit profile"><span id="me-avatar" class="avatar"></span><span id="me-name"></span></button>
@@ -25,10 +26,13 @@
     <header>
       <button id="menu" class="icon" aria-label="Menu">☰</button>
       <span class="spacer"></span>
+      <button id="chat-usage" class="pill-btn" type="button" hidden></button>
+      <button id="project-pill" class="pill-btn" type="button" hidden></button>
       <span id="temp-pill" hidden>Temporary chat</span>
       <button id="temp-chat" class="icon-btn" type="button" aria-label="Temporary chat" aria-pressed="false" title="Temporary chat (not saved)"><svg viewBox="0 0 24 24" aria-hidden="true"><path stroke-dasharray="3 3" d="M21 12a9 9 0 1 1-3.200-6.900L21 3v5h-5"/><path d="M12 8v4l2.500 1.500"/></svg></button>
       <button id="open-settings" class="icon-btn" type="button" aria-label="Settings" title="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.400 15a1.700 1.700 0 0 0 .3 1.800l.1.100a2 2 0 1 1-2.800 2.800l-.1-.1a1.700 1.700 0 0 0-1.800-.3 1.700 1.700 0 0 0-1 1.500V21a2 2 0 1 1-4 0v-.1a1.700 1.700 0 0 0-1.100-1.500 1.700 1.700 0 0 0-1.800.3l-.1.1a2 2 0 1 1-2.800-2.800l.1-.1a1.700 1.700 0 0 0 .3-1.800 1.700 1.700 0 0 0-1.500-1H3a2 2 0 1 1 0-4h.1a1.700 1.700 0 0 0 1.500-1.100 1.700 1.700 0 0 0-.3-1.800l-.1-.1a2 2 0 1 1 2.800-2.800l.1.1a1.700 1.700 0 0 0 1.800.3H9a1.700 1.700 0 0 0 1-1.500V3a2 2 0 1 1 4 0v.1a1.700 1.700 0 0 0 1 1.500 1.700 1.700 0 0 0 1.800-.3l.1-.1a2 2 0 1 1 2.800 2.800l-.1.1a1.700 1.700 0 0 0-.3 1.800V9a1.700 1.700 0 0 0 1.500 1H21a2 2 0 1 1 0 4h-.1a1.700 1.700 0 0 0-1.500 1z"/></svg></button>
     </header>
+    <section id="projects-view" hidden></section>
     <div id="scroller">
       <div id="welcome">
         <h1 id="greeting">Hello</h1>
@@ -85,6 +89,7 @@
       <button type="button" data-tab="models">Models</button>
       <button type="button" data-tab="themes">Themes</button>
       <button type="button" data-tab="personalization">Personalization</button>
+      <button type="button" data-tab="usage">Usage</button>
     </nav>
     <div class="panels">
       <div class="panel" data-panel="models">
@@ -93,6 +98,21 @@
         <div id="keys"></div>
         <label>Temperature (blank = model default; some models reject it)<input id="temperature" type="number" min="0" max="2" step="0.1"></label>
         <label>Max reply tokens (blank = default)<input id="max-tokens" type="number" min="1" step="1"></label>
+      </div>
+      <div class="panel" data-panel="usage">
+        <h1>Usage</h1>
+        <p class="hint">Token counts come from the provider when it reports them. A "~" means KHAN Chat estimated the number. Temporary chats are not counted.</p>
+        <div id="range" class="seg"><button type="button" data-range="today">Today</button><button type="button" data-range="7d">7 days</button><button type="button" data-range="30d">30 days</button><button type="button" data-range="all">All time</button></div>
+        <div id="usage-cards" class="cards"></div>
+        <h3>Tokens over time</h3>
+        <div id="usage-chart"></div>
+        <div class="legend"><span><i class="lg-in"></i>Input</span><span><i class="lg-out"></i>Output</span></div>
+        <h3>By model</h3>
+        <div id="usage-models"></div>
+        <h3>Prices</h3>
+        <p class="hint">KHAN Chat does not know current prices. Type the price per 1 million tokens from your provider's pricing page. OpenRouter prices fill in by themselves.</p>
+        <div id="usage-prices"></div>
+        <div class="row"><button type="button" id="clear-usage">Clear usage history</button></div>
       </div>
       <div class="panel" data-panel="themes">
         <h1>Themes</h1>
@@ -108,6 +128,11 @@
       </div>
     </div>
   </section>
+  <dialog id="pj-dialog">
+    <h2 id="pj-title"></h2>
+    <div id="pj-body"></div>
+    <div class="row end" id="pj-actions"></div>
+  </dialog>
   <dialog id="profile">
     <form id="profile-form">
       <h2 id="profile-title">Welcome to KHAN Chat</h2>
@@ -118,6 +143,6 @@
     </form>
   </dialog>
   <div id="toast" role="status" hidden></div>
-  <script type="module" src="js/app.js?v=7"></script>
+  <script type="module" src="js/app.js?v=8"></script>
 </body>
 </html>

@@ -1,6 +1,6 @@
-import * as db from './db.js?v=10';
-import { PROVIDERS, listModels, streamChat, supportsEffort } from './providers.js?v=10';
-import { estimateTokens, fmtTokens, fmtCost, priceKey, priceFor, costOf, summarize, chartSVG } from './usage.js?v=10';
+import * as db from './db.js?v=11';
+import { PROVIDERS, listModels, streamChat, supportsEffort } from './providers.js?v=11';
+import { estimateTokens, fmtTokens, fmtCost, priceKey, priceFor, costOf, summarize, chartSVG } from './usage.js?v=11';
 import { render } from './markdown.js';
 
 const $ = id => document.getElementById(id);
@@ -491,6 +491,40 @@ function renderMessages() {
   $('send').hidden = !!active;
   $('stop').hidden = !active;
   renderProjectPill(); renderChatUsage();
+}
+
+
+/* ---------- artifact preview ---------- */
+let artifact = null;   // { code, lang, view }
+function artifactDoc() {
+  return /^svg$/i.test(artifact.lang) ? `<!doctype html><meta charset="utf-8"><body style="margin:0;display:grid;place-items:center;min-height:100vh">${artifact.code}</body>` : artifact.code;
+}
+function renderArtifact() {
+  const box = $('art-body');
+  $('artifact').hidden = !artifact;
+  if (!artifact) { box.replaceChildren(); return; }
+  $('art-title').textContent = /^svg$/i.test(artifact.lang) ? 'SVG preview' : 'Web page preview';
+  $('art-view-preview').classList.toggle('chosen', artifact.view === 'preview');
+  $('art-view-code').classList.toggle('chosen', artifact.view === 'code');
+  if (artifact.view === 'code') { box.replaceChildren(el('pre', {}, el('code', { textContent: artifact.code }))); return; }
+  const frame = el('iframe', { title: 'Preview', src: 'sandbox.html' });
+  frame.setAttribute('sandbox', 'allow-scripts');
+  const html = artifactDoc();
+  const onMessage = e => { if (e.source === frame.contentWindow && e.data?.ready) { frame.contentWindow.postMessage({ html }, '*'); } };
+  addEventListener('message', onMessage);
+  frame.addEventListener('load', () => setTimeout(() => removeEventListener('message', onMessage), 3000));
+  box.replaceChildren(frame);
+}
+function openArtifact(code, lang) {
+  artifact = { code, lang: lang || 'html', view: 'preview' };
+  renderArtifact();
+}
+function closeArtifact() { artifact = null; $('artifact').classList.remove('full'); renderArtifact(); }
+function downloadArtifact() {
+  const svg = /^svg$/i.test(artifact.lang);
+  const url = URL.createObjectURL(new Blob([artifact.code], { type: svg ? 'image/svg+xml' : 'text/html' }));
+  el('a', { href: url, download: svg ? 'image.svg' : 'page.html' }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
 
 /* ---------- sending ---------- */
@@ -1154,7 +1188,18 @@ async function init() {
   $('import-file').onchange = e => { if (e.target.files[0]) importData(e.target.files[0]); e.target.value = ''; };
   $('messages').onclick = e => {
     if (e.target.classList.contains('copy-code')) copy(e.target.closest('.code').querySelector('code').textContent);
+    if (e.target.classList.contains('preview-code')) {
+      const box = e.target.closest('.code');
+      openArtifact(box.querySelector('code').textContent, box.querySelector('.code-head span').textContent);
+    }
   };
+  $('art-view-preview').onclick = () => { artifact.view = 'preview'; renderArtifact(); };
+  $('art-view-code').onclick = () => { artifact.view = 'code'; renderArtifact(); };
+  $('art-copy').onclick = () => copy(artifact.code);
+  $('art-download').onclick = downloadArtifact;
+  $('art-full').onclick = () => $('artifact').classList.toggle('full');
+  $('art-close').onclick = closeArtifact;
+  addEventListener('keydown', e => { if (e.key === 'Escape' && artifact && !$('settings-page').offsetParent) closeArtifact(); });
   let installPrompt;
   addEventListener('beforeinstallprompt', e => { e.preventDefault(); installPrompt = e; $('install').hidden = false; });
   $('install').onclick = async () => { await installPrompt.prompt(); $('install').hidden = true; };

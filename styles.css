@@ -257,3 +257,15 @@ body.view-projects #chat-usage { display:none; }
 .dl-main { margin:12px 0 18px; }
 .dl-btn { display:inline-block; padding:12px 18px; border-radius:10px; background:var(--accent, #c96442); color:#fff !important; text-decoration:none; font-weight:600; }
 #dl-others a { color:inherit; overflow-wrap:anywhere; }
+#artifact { width:46%; flex:none; display:flex; flex-direction:column; border-left:1px solid var(--line); background:var(--card); min-width:0; }
+#artifact.full { position:fixed; inset:0; width:auto; z-index:30; border:0; }
+.art-head { display:flex; align-items:center; gap:6px; padding:8px 10px; border-bottom:1px solid var(--line); flex-wrap:wrap; }
+.art-head .seg { display:inline-flex; }
+.art-head button { font-size:13px; padding:4px 10px; }
+.art-head .seg button.chosen { background:var(--accent); border-color:var(--accent); color:#fff; }
+.spacer { flex:1; }
+#art-body { flex:1; min-height:0; display:flex; }
+#art-body iframe { flex:1; width:100%; border:0; background:#fff; }
+#art-body pre { flex:1; margin:0; padding:12px; overflow:auto; font-size:13px; background:var(--code); }
+.code-head > span:last-child { display:inline-flex; gap:4px; }
+@media (max-width:900px) { #artifact { position:fixed; inset:0; width:auto; z-index:30; border:0; } }

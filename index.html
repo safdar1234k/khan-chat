@@ -9,7 +9,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/icon-192.png">
-  <link rel="stylesheet" href="styles.css?v=10">
+  <link rel="stylesheet" href="styles.css?v=11">
 </head>
 <body>
   <aside>
@@ -82,6 +82,18 @@
       <div id="tool-pop" hidden></div>
     </div>
   </main>
+  <section id="artifact" aria-label="Preview" hidden>
+    <div class="art-head">
+      <b id="art-title">Preview</b>
+      <span class="seg"><button type="button" id="art-view-preview">Preview</button><button type="button" id="art-view-code">Code</button></span>
+      <span class="spacer"></span>
+      <button type="button" id="art-copy">Copy</button>
+      <button type="button" id="art-download">Download</button>
+      <button type="button" id="art-full" title="Full screen">⤢</button>
+      <button type="button" id="art-close" aria-label="Close preview">✕</button>
+    </div>
+    <div id="art-body"></div>
+  </section>
   <section id="settings-page" aria-label="Settings" hidden>
     <nav>
       <button type="button" id="settings-back">‹ Back to chat</button>
@@ -151,6 +163,6 @@
     </form>
   </dialog>
   <div id="toast" role="status" hidden></div>
-  <script type="module" src="js/app.js?v=10"></script>
+  <script type="module" src="js/app.js?v=11"></script>
 </body>
 </html>

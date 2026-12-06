@@ -9,7 +9,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/icon-192.png">
-  <link rel="stylesheet" href="styles.css?v=4">
+  <link rel="stylesheet" href="styles.css?v=5">
 </head>
 <body>
   <aside>
@@ -50,11 +50,28 @@
         </div>
       </div>
       <form id="composer">
-        <textarea id="input" rows="1" placeholder="Write to KHAN Chat…" aria-label="Message"></textarea>
-        <button id="model-btn" type="button" aria-haspopup="true" aria-expanded="false">Model</button>
-        <button id="send" class="primary" type="submit">Send</button>
-        <button id="stop" type="button" hidden>Stop</button>
+        <div id="attachments"></div>
+        <div class="box">
+          <textarea id="input" rows="1" placeholder="Write to KHAN Chat…" aria-label="Message"></textarea>
+          <button id="send" type="submit" aria-label="Send" title="Send">↵</button>
+          <button id="stop" type="button" aria-label="Stop" title="Stop">■</button>
+        </div>
       </form>
+      <div id="toolbar">
+        <div class="tools">
+          <button id="attach" type="button" aria-label="Attach files" title="Attach files">+</button>
+          <input id="file-input" type="file" multiple hidden accept="image/*,application/pdf,text/*,.md,.csv,.json,.js,.ts,.py,.java,.c,.cpp,.h,.html,.css,.xml,.yml,.yaml,.sql,.sh,.log">
+          <button id="mic" type="button" aria-label="Speak to type" title="Speak to type" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+          <button id="voice-btn" type="button" aria-label="Voice chat" title="Voice chat" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9zM16 9a4 4 0 0 1 0 6M18.500 6.500a8 8 0 0 1 0 11"/></svg></button>
+          <button id="voice-more" type="button" aria-label="Voice options" title="Voice options">▾</button>
+        </div>
+        <div class="tools">
+          <button id="model-btn" type="button" aria-haspopup="true" aria-expanded="false">Model</button>
+          <button id="effort-btn" type="button" aria-haspopup="true">Medium</button>
+          <button id="mode-btn" type="button" aria-haspopup="true">Manual</button>
+        </div>
+      </div>
+      <div id="tool-pop" hidden></div>
     </div>
   </main>
   <section id="settings-page" aria-label="Settings" hidden>
@@ -97,6 +114,6 @@
     </form>
   </dialog>
   <div id="toast" role="status" hidden></div>
-  <script type="module" src="js/app.js?v=4"></script>
+  <script type="module" src="js/app.js?v=5"></script>
 </body>
 </html>

@@ -1,15 +1,15 @@
 // One adapter per API style. Every provider exposes listModels() and stream().
 export const PROVIDERS = {
   anthropic:  { name: 'Claude (Anthropic)', type: 'anthropic', base: 'https://api.anthropic.com/v1' },
-  openai:     { name: 'OpenAI (ChatGPT)',   type: 'openai', base: 'https://api.openai.com/v1', maxField: 'max_completion_tokens' },
+  openai:     { name: 'OpenAI (ChatGPT)',   type: 'openai', base: 'https://api.openai.com/v1', maxField: 'max_completion_tokens', includeUsage: true },
   gemini:     { name: 'Google Gemini',      type: 'gemini', base: 'https://generativelanguage.googleapis.com/v1beta' },
-  deepseek:   { name: 'DeepSeek',           type: 'openai', base: 'https://api.deepseek.com' },
+  deepseek:   { name: 'DeepSeek',           type: 'openai', base: 'https://api.deepseek.com', includeUsage: true },
   meta:       { name: 'Meta',               type: 'openai', base: 'https://api.meta.ai/v1' },
   openrouter: { name: 'OpenRouter (many models)', type: 'openai', base: 'https://openrouter.ai/api/v1' },
-  groq:       { name: 'Groq',               type: 'openai', base: 'https://api.groq.com/openai/v1' },
+  groq:       { name: 'Groq',               type: 'openai', base: 'https://api.groq.com/openai/v1', includeUsage: true },
   together:   { name: 'Together AI',        type: 'openai', base: 'https://api.together.xyz/v1' },
   mistral:    { name: 'Mistral',            type: 'openai', base: 'https://api.mistral.ai/v1' },
-  xai:        { name: 'xAI (Grok)',         type: 'openai', base: 'https://api.x.ai/v1' },
+  xai:        { name: 'xAI (Grok)',         type: 'openai', base: 'https://api.x.ai/v1', includeUsage: true },
   custom:     { name: 'Custom / local (OpenAI-compatible)', type: 'openai', base: 'http://localhost:11434/v1', keyOptional: true },
 };
 
@@ -116,9 +116,15 @@ const adapters = {
       const list = Array.isArray(j) ? j : j.data || [];
       const ids = list.map(m => m.id);
       ids.reasoning = list.filter(m => m.supported_parameters?.includes('reasoning')).map(m => m.id);
+      // OpenRouter lists prices per token; keep them as dollars per million tokens.
+      ids.prices = {};
+      for (const m of list) {
+        const input = parseFloat(m.pricing?.prompt) * 1e6, output = parseFloat(m.pricing?.completion) * 1e6;
+        if (input >= 0 && output >= 0) ids.prices[m.id] = { in: input, out: output };
+      }
       return ids;
     },
-    async *stream({ provider, base, key, model, messages, system, temperature, maxTokens, effort, maxField, signal }) {
+    async *stream({ provider, base, key, model, messages, system, temperature, maxTokens, effort, maxField, includeUsage, onUsage, signal }) {
       const body = {
         model, stream: true,
         messages: [...(system ? [{ role: 'system', content: system }] : []), ...clean(messages).map(openaiMessage)],
@@ -127,8 +133,10 @@ const adapters = {
       if (maxTokens) body[maxField || 'max_tokens'] = Number(maxTokens);
       if (effort && provider === 'openrouter') body.reasoning = { effort };
       else if (effort) body.reasoning_effort = effort;
+      if (includeUsage) body.stream_options = { include_usage: true };
       const res = await request(`${base}/chat/completions`, { method: 'POST', headers: this.headers(key), body: JSON.stringify(body), signal });
       for await (const j of sse(res)) {
+        if (j.usage) onUsage?.({ input: j.usage.prompt_tokens, output: j.usage.completion_tokens });
         const text = j.choices?.[0]?.delta?.content;
         if (text) yield text;
       }
@@ -143,7 +151,7 @@ const adapters = {
       const j = await (await request(`${base}/models?limit=1000`, { headers: this.headers(key) })).json();
       return j.data.map(m => m.id);
     },
-    async *stream({ base, key, model, messages, system, temperature, maxTokens, effort, signal }) {
+    async *stream({ base, key, model, messages, system, temperature, maxTokens, effort, onUsage, signal }) {
       // Thinking counts toward the limit, so leave more room when effort is set.
       const body = { model, stream: true, max_tokens: Number(maxTokens) || (effort ? 16000 : 4096), messages: clean(messages).map(anthropicMessage) };
       if (effort) body.output_config = { effort };
@@ -151,6 +159,11 @@ const adapters = {
       if (hasTemp(temperature)) body.temperature = Math.min(Number(temperature), 1);
       const res = await request(`${base}/messages`, { method: 'POST', headers: this.headers(key), body: JSON.stringify(body), signal });
       for await (const j of sse(res)) {
+        if (j.type === 'message_start' && j.message?.usage) {
+          const u = j.message.usage;
+          onUsage?.({ input: (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0) });
+        }
+        if (j.type === 'message_delta' && j.usage?.output_tokens) onUsage?.({ output: j.usage.output_tokens });
         if (j.type === 'content_block_delta' && j.delta?.type === 'text_delta') yield j.delta.text;
       }
     },
@@ -163,7 +176,7 @@ const adapters = {
         .filter(m => m.supportedGenerationMethods?.includes('generateContent'))
         .map(m => m.name.replace(/^models\//, ''));
     },
-    async *stream({ base, key, model, messages, system, temperature, maxTokens, effort, signal }) {
+    async *stream({ base, key, model, messages, system, temperature, maxTokens, effort, onUsage, signal }) {
       const body = { contents: clean(messages).map(geminiMessage) };
       if (system) body.systemInstruction = { parts: [{ text: system }] };
       const config = {};
@@ -177,6 +190,8 @@ const adapters = {
       body.generationConfig = config;
       const res = await request(`${base}/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`, { method: 'POST', headers: this.headers(key), body: JSON.stringify(body), signal });
       for await (const j of sse(res)) {
+        const u = j.usageMetadata;
+        if (u) onUsage?.({ input: u.promptTokenCount, output: (u.candidatesTokenCount || 0) + (u.thoughtsTokenCount || 0) });
         for (const part of j.candidates?.[0]?.content?.parts || []) {
           if (part.text && !part.thought) yield part.text;
         }
@@ -190,7 +205,7 @@ function resolve(id, config = {}) {
   const key = (config.key || '').trim();
   if (!key && !p.keyOptional) throw new Error(`Add your ${p.name} API key in Settings first.`);
   const base = (config.base || p.base).trim().replace(/\/+$/, '');
-  return { adapter: adapters[p.type], opts: { provider: id, base, key, maxField: p.maxField } };
+  return { adapter: adapters[p.type], opts: { provider: id, base, key, maxField: p.maxField, includeUsage: p.includeUsage } };
 }
 export function listModels(id, config) {
   const { adapter, opts } = resolve(id, config);

@@ -44,7 +44,8 @@ export function render(source) {
       i++;
       while (i < lines.length && !lines[i].trim().startsWith(m[1])) code.push(lines[i++]);
       i++;
-      html += `<div class="code"><div class="code-head"><span>${esc(m[2] || 'code')}</span><button type="button" class="copy-code">Copy</button></div><pre><code>${highlight(code.join('\n'), m[2])}</code></pre></div>`;
+      const previewable = /^(html?|svg)$/i.test(m[2]);
+      html += `<div class="code"><div class="code-head"><span>${esc(m[2] || 'code')}</span><span>${previewable ? '<button type="button" class="preview-code">Preview</button>' : ''}<button type="button" class="copy-code">Copy</button></span></div><pre><code>${highlight(code.join('\n'), m[2])}</code></pre></div>`;
     } else if ((m = line.match(/^(#{1,6})\s+(.*)/))) {
       html += `<h${m[1].length}>${inline(m[2])}</h${m[1].length}>`; i++;
     } else if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) {

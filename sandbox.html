@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:">
+<title>Preview</title>
+</head>
+<body>
+<script>
+// Runs inside a sandboxed frame with no access to KHAN Chat's data. It only shows the page it is sent.
+addEventListener('message', function (e) {
+  if (e.source !== parent || !e.data || typeof e.data.html !== 'string') return;
+  document.open(); document.write(e.data.html); document.close();
+});
+parent.postMessage({ ready: true }, '*');
+</script>
+</body>
+</html>

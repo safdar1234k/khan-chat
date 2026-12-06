@@ -1,6 +1,6 @@
-import * as db from './db.js?v=8';
-import { PROVIDERS, listModels, streamChat, supportsEffort } from './providers.js?v=8';
-import { estimateTokens, fmtTokens, fmtCost, priceKey, priceFor, costOf, summarize, chartSVG } from './usage.js?v=8';
+import * as db from './db.js?v=9';
+import { PROVIDERS, listModels, streamChat, supportsEffort } from './providers.js?v=9';
+import { estimateTokens, fmtTokens, fmtCost, priceKey, priceFor, costOf, summarize, chartSVG } from './usage.js?v=9';
 import { render } from './markdown.js';
 
 const $ = id => document.getElementById(id);
@@ -1085,6 +1085,6 @@ async function init() {
   addEventListener('beforeinstallprompt', e => { e.preventDefault(); installPrompt = e; $('install').hidden = false; });
   $('install').onclick = async () => { await installPrompt.prompt(); $('install').hidden = true; };
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js');
+  if ('serviceWorker' in navigator && !window.__TAURI__) navigator.serviceWorker.register('./sw.js');
 }
 init().catch(e => toast(`The app could not start: ${e.message}`));

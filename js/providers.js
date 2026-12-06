@@ -16,7 +16,7 @@ export const PROVIDERS = {
 async function request(url, options) {
   let res;
   try {
-    res = await fetch(url, options);
+    res = await (window.__TAURI__?.http?.fetch || fetch)(url, options);
   } catch (e) {
     if (e.name === 'AbortError') throw e;
     throw new Error('Could not reach the provider. Check your internet connection. The provider may also be blocking direct browser calls (CORS); try OpenRouter, or set a proxy address in Settings.');

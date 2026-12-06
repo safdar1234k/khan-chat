@@ -1,5 +1,6 @@
-import * as db from './db.js';
-import { PROVIDERS, listModels, streamChat, supportsEffort } from './providers.js?v=5';
+import * as db from './db.js?v=8';
+import { PROVIDERS, listModels, streamChat, supportsEffort } from './providers.js?v=8';
+import { estimateTokens, fmtTokens, fmtCost, priceKey, priceFor, costOf, summarize, chartSVG } from './usage.js?v=8';
 import { render } from './markdown.js';
 
 const $ = id => document.getElementById(id);
@@ -9,10 +10,14 @@ const el = (tag, props = {}, ...children) => {
   return node;
 };
 
-let settings = { provider: 'openrouter', models: {}, modelLists: {}, keys: {}, system: '', temperature: '', maxTokens: '', theme: 'auto', profile: null, customModels: {}, reasoningModels: {}, effort: 'medium', mode: 'manual', voice: '', speechLang: '' };
+let settings = { provider: 'openrouter', models: {}, modelLists: {}, keys: {}, system: '', temperature: '', maxTokens: '', theme: 'auto', profile: null, customModels: {}, reasoningModels: {}, effort: 'medium', mode: 'manual', voice: '', speechLang: '', prices: {}, listPrices: {} };
 let chats = [];
 let current = null;   // null means an unsaved new chat
 let temporary = false;   // true while a temporary chat is open or about to start
+let ledger = [];      // one entry per finished reply, used by the Usage tab
+let projects = [];
+let newChatProject = null;   // project a not-yet-created chat will belong to
+let usageRange = '30d';
 let active = null;    // { chat, controller, done } while a reply is streaming
 
 // Temporary chats are never written to the device.
@@ -54,6 +59,7 @@ async function loadModels(id) {
   if (used !== JSON.stringify(settings.keys[id])) return;   // key changed while loading
   settings.modelLists[id] = models;
   settings.reasoningModels[id] = list.reasoning || [];
+  for (const [model, price] of Object.entries(list.prices || {})) settings.listPrices[priceKey(id, model)] = price;
   refreshed.add(id);
   renderToolbar();
   await persist();
@@ -384,6 +390,7 @@ async function toggleTemporary() {
   } else {
     stopVoice();
     temporary = true;
+    newChatProject = null;
     current = null;   // a new, unsaved chat starts
     renderSidebar(); renderMessages(); renderTemporary();
   }
@@ -405,7 +412,8 @@ function renderSidebar() {
 function select(chat) {
   if (active?.chat.temp && active.chat !== chat) active.controller.abort();
   stopVoice();
-  if (chat) temporary = false;
+  leaveViews();
+  if (chat) { temporary = false; newChatProject = null; }
   current = chat;
   document.body.classList.remove('menu-open');
   renderSidebar(); renderMessages(); renderTemporary();
@@ -464,6 +472,10 @@ function messageNode(message, index) {
     if (message.role === 'user') actions.append(el('button', { textContent: 'Edit', onclick: () => edit(index) }));
     else actions.append(el('button', { textContent: message.content ? 'Regenerate' : 'Retry', onclick: () => regenerate(index) }));
   }
+  if (current?.projectId && message.content && projectById(current.projectId)) {
+    actions.append(el('button', { textContent: 'Remember', title: 'Save this to the project memory', onclick: () => remember(message) }));
+  }
+  if (message.usage) actions.append(el('span', { className: 'meta', textContent: usageLine(message), title: 'Tokens used by this reply' }));
   const node = el('article', { className: message.role },
     who(message), body);
   if (message.error) node.append(el('div', { className: 'error', textContent: message.content ? message.error : `${message.error} This message will not be sent again unless you press Retry.` }));
@@ -478,6 +490,7 @@ function renderMessages() {
   $('scroller').scrollTop = $('scroller').scrollHeight;
   $('send').hidden = !!active;
   $('stop').hidden = !active;
+  renderProjectPill(); renderChatUsage();
 }
 
 /* ---------- sending ---------- */
@@ -495,11 +508,24 @@ function sendable(list) {
   }
   return out;
 }
+const textLength = list => list.reduce((n, m) => n + (m.content || '').length + (m.files || []).reduce((k, f) => k + (f.kind === 'text' ? f.data.length : 0), 0), 0);
+// Uses the provider's own counts when it sent them, and an estimate (about 4 characters per token) otherwise.
+function finishUsage(reply, system, history, chat) {
+  const reported = reply.usage;
+  if (!reply.content && !reported) return;
+  let input = reported?.input, output = reported?.output, estimated = false;
+  if (!input) { input = Math.ceil((system.length + textLength(history)) / 4); estimated = true; }
+  if (!output) { output = estimateTokens(reply.content); estimated = true; }
+  reply.usage = { input, output, ...(estimated && { estimated: true }) };
+  if (!chat.temp) logUsage({ t: Date.now(), p: reply.provider, m: reply.model, i: input, o: output, ...(estimated && { e: 1 }) });
+}
 async function generate(chat) {
   const providerId = settings.provider;
   const model = selectedModel();
   const history = sendable(chat.messages);
-  const reply = { role: 'assistant', content: '', model };
+  const project = chat.projectId && projectById(chat.projectId);
+  const system = [settings.system, project && projectContext(project)].filter(Boolean).join('\n\n');
+  const reply = { role: 'assistant', content: '', model, provider: providerId };
   chat.messages.push(reply);
   chat.updated = Date.now();
   const controller = new AbortController();
@@ -522,8 +548,9 @@ async function generate(chat) {
   try {
     await store(chat);
     const stream = streamChat(providerId, settings.keys[providerId], {
-      model, messages: history, system: settings.system,
+      model, messages: history, system,
       temperature: settings.temperature, maxTokens: settings.maxTokens, signal: controller.signal,
+      onUsage: u => { reply.usage = { ...reply.usage, ...Object.fromEntries(Object.entries(u).filter(([, v]) => v != null)) }; },
       effort: supportsEffort(providerId, model, settings.reasoningModels[providerId]) ? settings.effort : undefined,
     });
     for await (const piece of stream) {
@@ -537,6 +564,7 @@ async function generate(chat) {
     clearTimeout(slowTimer);
     delete reply.slow;
     active = null;
+    finishUsage(reply, system, history, chat);
     try { await store(chat); } catch { toast('Could not save. Your device storage may be full.'); }
     finish();
     renderSidebar(); renderMessages();
@@ -549,7 +577,8 @@ async function send() {
   const message = { role: 'user', content: text, ...(pending.length && { files: pending }) };
   if (!canRead(sendable([...(current?.messages || []), message]))) return;
   if (!current) {
-    current = { id: newId(), title: (text || pending[0].name).slice(0, 48), messages: [], created: Date.now(), updated: Date.now(), ...(temporary && { temp: true }) };
+    current = { id: newId(), title: (text || pending[0].name).slice(0, 48), messages: [], created: Date.now(), updated: Date.now(), ...(temporary && { temp: true }), ...(newChatProject && { projectId: newChatProject }) };
+    newChatProject = null;
     if (!temporary) chats.push(current);
   }
   current.messages.push(message);
@@ -578,7 +607,7 @@ async function edit(index) {
 
 /* ---------- settings page ---------- */
 const THEMES = { auto: 'Match device', light: 'Light', dark: 'Dark', ocean: 'Ocean', forest: 'Forest', sunset: 'Sunset', purple: 'Purple' };
-const TABS = ['models', 'themes', 'personalization'];
+const TABS = ['models', 'themes', 'personalization', 'usage'];
 
 function renderThemes() {
   $('themes').replaceChildren(...Object.entries(THEMES).map(([id, name]) => {
@@ -644,13 +673,19 @@ function fillSettings() {
 }
 // The settings page lives at #settings/<tab>, so the Back button returns to the chat.
 function route() {
-  const match = location.hash.match(/^#settings(?:\/(\w+))?$/);
+  const hash = location.hash;
+  const match = hash.match(/^#settings(?:\/(\w+))?$/);
   const page = $('settings-page');
+  const view = hash.match(/^#projects$|^#project\/([\w-]+)$/);
+  document.body.classList.toggle('view-projects', !!view);
+  $('projects-view').hidden = !view;
+  if (view) renderProjectsView(view[1]);
   if (!match) { page.hidden = true; return; }
   const tab = TABS.includes(match[1]) ? match[1] : 'models';
   if (page.hidden) { fillSettings(); page.hidden = false; }
   for (const b of page.querySelectorAll('[data-tab]')) b.classList.toggle('chosen', b.dataset.tab === tab);
   for (const panel of page.querySelectorAll('[data-panel]')) panel.hidden = panel.dataset.panel !== tab;
+  if (tab === 'usage') renderUsage();
 }
 function openSettings() {
   stopVoice(); closePop();
@@ -664,7 +699,7 @@ function closeSettings() {
 }
 function exportData() {
   // API keys are never included in the export.
-  const data = { app: 'khanchat', version: 1, chats, settings: { system: settings.system, temperature: settings.temperature, maxTokens: settings.maxTokens } };
+  const data = { app: 'khanchat', version: 2, chats, projects, settings: { system: settings.system, temperature: settings.temperature, maxTokens: settings.maxTokens } };
   const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
   el('a', { href: url, download: `khanchat-backup-${new Date().toISOString().slice(0, 10)}.json` }).click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
@@ -674,21 +709,294 @@ const validFile = f => f && typeof f.name === 'string' && typeof f.data === 'str
 const validChat = c => c && typeof c.id === 'string' && typeof c.title === 'string' && Array.isArray(c.messages) &&
   c.messages.every(m => m && ['user', 'assistant'].includes(m.role) && typeof m.content === 'string' &&
     (m.files === undefined || (Array.isArray(m.files) && m.files.every(validFile))));
+const validProject = p => p && typeof p.id === 'string' && typeof p.name === 'string' &&
+  (p.description === undefined || typeof p.description === 'string') && (p.instructions === undefined || typeof p.instructions === 'string') &&
+  (p.files === undefined || (Array.isArray(p.files) && p.files.every(f => f && f.kind === 'text' && typeof f.name === 'string' && typeof f.data === 'string'))) &&
+  (p.memory === undefined || (Array.isArray(p.memory) && p.memory.every(m => m && typeof m.id === 'string' && typeof m.text === 'string')));
 async function importData(file) {
   try {
     if (active) throw new Error('busy');
     const data = JSON.parse(await file.text());
-    if (data.app !== 'khanchat' || !Array.isArray(data.chats) || !data.chats.every(validChat)) throw new Error('invalid');
-    let added = 0;
+    const incoming = data.projects ?? [];
+    if (data.app !== 'khanchat' || !Array.isArray(data.chats) || !data.chats.every(validChat) || !Array.isArray(incoming) || !incoming.every(validProject)) throw new Error('invalid');
+    let added = 0, addedProjects = 0;
+    for (const project of incoming) {
+      if (projects.some(p => p.id === project.id)) continue;
+      const full = { description: '', instructions: '', files: [], memory: [], useMemory: true, created: Date.now(), updated: Date.now(), ...project };
+      await db.saveProject(full); projects.push(full); addedProjects++;
+    }
     for (const chat of data.chats) {
       if (chats.some(c => c.id === chat.id)) continue;   // keep the local copy
       await db.saveChat(chat); chats.push(chat); added++;
     }
     renderSidebar();
-    toast(`Imported ${added} chats`);
+    toast(`Imported ${added} chats and ${addedProjects} projects`);
   } catch (e) {
     toast(e.message === 'busy' ? 'Stop the current reply before importing.' : 'That file is not a valid backup.');
   }
+}
+
+/* ---------- usage ---------- */
+const shortName = id => (PROVIDERS[id]?.name || id).replace(/ \(.*\)$/, '');
+function logUsage(entry) {
+  ledger.push(entry);
+  if (ledger.length > 5000) ledger.splice(0, ledger.length - 5000);
+  db.setKV('usage', ledger).catch(() => {});
+}
+function usageLine(message) {
+  const u = message.usage;
+  const price = priceFor(settings, message.provider, message.model);
+  const approx = u.estimated ? '~' : '';
+  return `${approx}${fmtTokens(u.input)} in · ${approx}${fmtTokens(u.output)} out${price ? ` · ${approx}${fmtCost(costOf(u, price))}` : ''}`;
+}
+function renderChatUsage() {
+  let input = 0, output = 0, cost = 0, priced = true, any = false;
+  for (const m of current?.messages || []) {
+    if (!m.usage) continue;
+    any = true; input += m.usage.input; output += m.usage.output;
+    const price = priceFor(settings, m.provider, m.model);
+    if (price) cost += costOf(m.usage, price); else priced = false;
+  }
+  const button = $('chat-usage');
+  button.hidden = !any;
+  if (!any) return;
+  button.textContent = `${fmtTokens(input + output)} tokens${priced ? ` · ${fmtCost(cost)}` : ''}`;
+  button.title = `This chat: ${input.toLocaleString()} in, ${output.toLocaleString()} out. Click for details.`;
+}
+async function setPrice(key, inValue, outValue) {
+  const input = parseFloat(inValue), output = parseFloat(outValue);
+  if (!(input >= 0) && !(output >= 0)) delete settings.prices[key];
+  else settings.prices[key] = { in: input >= 0 ? input : 0, out: output >= 0 ? output : 0 };
+  await persist();
+  renderUsage(true);
+  renderChatUsage();
+}
+function renderUsage(keepPrices = false) {
+  for (const b of $('range').children) b.classList.toggle('chosen', b.dataset.range === usageRange);
+  const s = summarize(ledger, usageRange);
+  let cost = 0, unpriced = 0, anyPriced = false;
+  const rows = [...s.models.values()].map(m => {
+    const price = priceFor(settings, m.provider, m.model);
+    if (price) { anyPriced = true; cost += costOf(m, price); } else unpriced += m.input + m.output;
+    return { ...m, cost: price ? costOf(m, price) : null };
+  }).sort((a, b) => b.input + b.output - (a.input + a.output));
+
+  const card = (label, value, note) => el('div', { className: 'card' }, el('small', { textContent: label }), el('b', { textContent: value }), el('small', { textContent: note }));
+  $('usage-cards').replaceChildren(
+    card('Tokens', fmtTokens(s.input + s.output), `${fmtTokens(s.input)} in · ${fmtTokens(s.output)} out`),
+    card('Cost', anyPriced ? fmtCost(cost) : '—', unpriced ? `${fmtTokens(unpriced)} tokens have no price set` : anyPriced ? 'Using the prices below' : 'Set a price below'),
+    card('Replies', String(s.replies), s.estimated ? `${s.estimated} counted by estimate (~)` : 'Counted by the provider'));
+  $('usage-chart').innerHTML = s.replies ? chartSVG(s.buckets) : '';
+  if (!s.replies) $('usage-chart').textContent = 'No usage in this period yet.';
+
+  const top = Math.max(1, ...rows.map(r => r.input + r.output));
+  $('usage-models').replaceChildren(...(rows.length ? rows.map(r => el('div', { className: 'mrow' },
+    el('div', { className: 'top' },
+      el('span', { textContent: `${r.model} (${shortName(r.provider)})` }),
+      el('span', { textContent: `${fmtTokens(r.input + r.output)} tokens${r.cost === null ? '' : ` · ${fmtCost(r.cost)}`}` })),
+    el('div', { className: 'bar' }, el('i', { style: `width:${Math.round(((r.input + r.output) / top) * 100)}%` })))) : [el('p', { className: 'hint', textContent: 'Nothing to show yet.' })]));
+
+  if (keepPrices) return;
+  const everUsed = [...summarize(ledger, 'all').models.values()];
+  $('usage-prices').replaceChildren(...(everUsed.length ? everUsed.map(m => {
+    const key = priceKey(m.provider, m.model);
+    const set = settings.prices[key], auto = settings.listPrices[key];
+    const inField = el('input', { type: 'number', min: '0', step: 'any', value: set?.in ?? '', placeholder: auto ? String(+auto.in.toFixed(4)) : '0' });
+    const outField = el('input', { type: 'number', min: '0', step: 'any', value: set?.out ?? '', placeholder: auto ? String(+auto.out.toFixed(4)) : '0' });
+    inField.onchange = outField.onchange = () => setPrice(key, inField.value, outField.value);
+    return el('div', { className: 'price-row' },
+      el('span', { textContent: `${m.model} (${shortName(m.provider)})` }),
+      el('label', {}, 'Input $ per 1M', inField), el('label', {}, 'Output $ per 1M', outField));
+  }) : [el('p', { className: 'hint', textContent: 'Models you use will appear here.' })]));
+}
+
+/* ---------- projects ---------- */
+const MAX_PROJECT_FILES = 10;
+const MAX_MEMORY = 50;
+const TEXT_ACCEPT = 'text/*,.md,.csv,.json,.js,.ts,.py,.java,.c,.cpp,.h,.html,.css,.xml,.yml,.yaml,.sql,.sh,.log';
+const projectById = id => projects.find(p => p.id === id);
+const saveProject = project => { project.updated = Date.now(); return db.saveProject(project); };
+// Everything a project adds to the start of every chat in it.
+function projectContext(project) {
+  const parts = [];
+  if (project.instructions?.trim()) parts.push(`Project instructions:\n${project.instructions.trim()}`);
+  for (const f of project.files || []) parts.push(`Project file "${f.name}":\n${f.data}`);
+  if (project.useMemory !== false && project.memory?.length) parts.push(`Things to remember for this project:\n${project.memory.map(m => `- ${m.text}`).join('\n')}`);
+  return parts.join('\n\n');
+}
+function leaveViews() {
+  if (!/^#project/.test(location.hash)) return;
+  history.replaceState(null, '', location.pathname + location.search);
+  route();
+}
+function renderProjectPill() {
+  const id = current?.projectId || (!current && newChatProject);
+  const project = id && projectById(id);
+  const pill = $('project-pill');
+  pill.hidden = !project;
+  if (!project) return;
+  pill.textContent = project.name;
+  pill.title = `Project: ${project.name}. Click to open it.`;
+  pill.onclick = () => { location.hash = `project/${project.id}`; };
+}
+function openDialog(title, nodes, buttons) {
+  $('pj-title').textContent = title;
+  $('pj-body').replaceChildren(...nodes);
+  $('pj-actions').replaceChildren(...buttons.map(b => el('button', { type: 'button', className: b.primary ? 'primary' : '', textContent: b.label, onclick: b.onclick })));
+  $('pj-dialog').showModal();
+}
+const closeDialog = () => $('pj-dialog').close();
+
+function renderProjectsView(id) {
+  const project = id && projectById(id);
+  $('projects-view').replaceChildren(project ? projectPage(project) : id ? notFound() : projectList());
+}
+const notFound = () => el('div', { className: 'pj-wrap' }, el('p', { textContent: 'That project was not found.' }), el('a', { href: '#projects', textContent: 'Back to projects' }));
+function projectList() {
+  const sorted = [...projects].sort((a, b) => b.updated - a.updated);
+  return el('div', { className: 'pj-wrap' },
+    el('div', { className: 'pj-head' }, el('h1', { textContent: 'Projects' }), el('button', { className: 'primary', textContent: '+ New project', onclick: () => projectDetailsDialog() })),
+    sorted.length ? el('div', { className: 'pj-cards' }, ...sorted.map(p => {
+      const count = chats.filter(c => c.projectId === p.id).length;
+      return el('button', { className: 'pj-card', onclick: () => { location.hash = `project/${p.id}`; } },
+        el('b', { textContent: p.name }), el('span', { textContent: p.description || 'No description' }),
+        el('span', { textContent: `${count} ${count === 1 ? 'chat' : 'chats'}` }));
+    })) : el('p', { className: 'hint', textContent: 'No projects yet. A project keeps instructions, files and memory for a group of chats.' }));
+}
+function projectPage(p) {
+  const box = el('textarea', { rows: 3, placeholder: `New chat in ${p.name}`, ariaLabel: 'First message' });
+  const start = () => startProjectChat(p, box.value);
+  box.onkeydown = e => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !matchMedia('(pointer: coarse)').matches) { e.preventDefault(); start(); }
+  };
+  const inProject = chats.filter(c => c.projectId === p.id).sort((a, b) => b.updated - a.updated);
+  const row = (label, note, action, onclick) => el('div', { className: 'pj-row' },
+    el('div', {}, el('b', { textContent: label }), el('small', { textContent: note })), el('button', { type: 'button', textContent: action, onclick }));
+  const context = projectTokens(p);
+  return el('div', { className: 'pj-wrap' },
+    el('nav', { className: 'crumbs' }, el('a', { href: '#projects', textContent: 'Projects' }), ' / ', p.name),
+    el('div', { className: 'pj-grid' },
+      el('div', { className: 'pj-main' },
+        el('h1', { textContent: p.name }),
+        el('p', { className: 'pj-desc', textContent: p.description || 'No description' }),
+        el('div', { className: 'pj-box' }, box,
+          el('div', { className: 'row' },
+            el('span', { className: 'hint', textContent: selectedModel() ? `Model: ${selectedModel()}` : 'Choose a model in the chat first' }),
+            el('button', { className: 'primary', type: 'button', textContent: 'Start chat', onclick: start }))),
+        el('h2', { textContent: 'Chats' }),
+        ...(inProject.length ? inProject.map(c => el('button', { className: 'pj-chat', onclick: () => select(c) },
+          el('span', { textContent: c.title }), el('span', { textContent: new Date(c.updated).toLocaleDateString('en', { day: 'numeric', month: 'short' }) })))
+          : [el('p', { className: 'hint', textContent: 'No chats in this project yet.' })])),
+      el('div', { className: 'pj-side' },
+        row('Instructions', p.instructions?.trim() ? p.instructions.trim().slice(0, 80) : 'Not set', p.instructions?.trim() ? 'Edit' : 'Add', () => instructionsDialog(p)),
+        row('Files', p.files.length ? `${p.files.length} text ${p.files.length === 1 ? 'file' : 'files'}` : 'None', 'Add', () => filesDialog(p)),
+        row('Memory', p.memory.length ? `${p.memory.length} saved${p.useMemory === false ? ' (turned off)' : ''}` : 'Nothing saved', 'View', () => memoryDialog(p)),
+        el('p', { className: 'hint', textContent: context ? `These add about ${fmtTokens(context)} tokens to every message in this project.` : 'Nothing is added to messages yet.' }),
+        el('div', { className: 'row' },
+          el('button', { type: 'button', textContent: 'Edit details', onclick: () => projectDetailsDialog(p) }),
+          el('button', { type: 'button', className: 'danger', textContent: 'Delete project', onclick: () => deleteProject(p) })))));
+}
+const projectTokens = p => estimateTokens(projectContext(p));
+
+function projectDetailsDialog(project) {
+  const name = el('input', { maxLength: 60, value: project?.name || '', autocomplete: 'off' });
+  const desc = el('textarea', { rows: 3, maxLength: 300, value: project?.description || '' });
+  openDialog(project ? 'Edit project details' : 'New project',
+    [el('label', {}, 'Project name', name), el('label', {}, 'Description (optional)', desc)],
+    [{ label: 'Cancel', onclick: closeDialog }, {
+      label: project ? 'Save' : 'Create', primary: true,
+      onclick: async () => {
+        const n = name.value.trim();
+        if (!n) { toast('Give the project a name.'); return; }
+        if (project) {
+          Object.assign(project, { name: n, description: desc.value.trim() });
+          await saveProject(project); closeDialog(); renderProjectsView(project.id); renderProjectPill();
+        } else {
+          const created = { id: newId(), name: n, description: desc.value.trim(), instructions: '', files: [], memory: [], useMemory: true, created: Date.now(), updated: Date.now() };
+          projects.push(created); await saveProject(created); closeDialog(); location.hash = `project/${created.id}`;
+        }
+      },
+    }]);
+  name.focus();
+}
+function instructionsDialog(p) {
+  const text = el('textarea', { rows: 8, value: p.instructions || '', placeholder: 'Example: Answer as a patient tutor. Use short sentences.' });
+  openDialog('Project instructions', [el('p', { className: 'hint', textContent: 'The assistant follows these in every chat in this project.' }), text],
+    [{ label: 'Cancel', onclick: closeDialog }, { label: 'Save', primary: true, onclick: async () => {
+      p.instructions = text.value; await saveProject(p); closeDialog(); renderProjectsView(p.id);
+    } }]);
+}
+function filesDialog(p) {
+  const picker = el('input', { type: 'file', multiple: true, hidden: true, accept: TEXT_ACCEPT });
+  const body = () => [
+    el('p', { className: 'hint', textContent: `Text files only, up to ${MAX_PROJECT_FILES} files of 300 KB. They are sent with every message in this project (about ${fmtTokens(projectTokens(p))} tokens now), so keep them short.` }),
+    ...(p.files.length ? p.files.map((f, i) => el('div', { className: 'file-row' },
+      el('span', { textContent: `${f.name} (${Math.ceil(f.data.length / 1024)} KB)` }),
+      el('button', { type: 'button', textContent: '✕', ariaLabel: `Remove ${f.name}`, onclick: async () => { p.files.splice(i, 1); await saveProject(p); refresh(); } })))
+      : [el('p', { className: 'hint', textContent: 'No files yet.' })]),
+    picker,
+  ];
+  const refresh = () => { $('pj-body').replaceChildren(...body()); renderProjectsView(p.id); };
+  picker.onchange = async e => {
+    const files = [...e.target.files]; e.target.value = '';
+    for (const file of files) {
+      if (p.files.length >= MAX_PROJECT_FILES) { toast(`A project can hold ${MAX_PROJECT_FILES} files.`); break; }
+      if (!(file.type.startsWith('text/') || TEXT_NAME.test(file.name))) { toast(`${file.name}: only text files can be added.`); continue; }
+      if (file.size > 300e3) { toast(`${file.name} is over 300 KB.`); continue; }
+      p.files.push({ kind: 'text', name: file.name, data: await file.text() });
+    }
+    await saveProject(p); refresh();
+  };
+  openDialog('Project files', body(), [{ label: 'Add files', primary: true, onclick: () => picker.click() }, { label: 'Close', onclick: closeDialog }]);
+}
+function memoryDialog(p) {
+  const input = el('input', { maxLength: 500, placeholder: 'Something to remember…', autocomplete: 'off' });
+  const toggle = el('input', { type: 'checkbox', checked: p.useMemory !== false });
+  toggle.onchange = async () => { p.useMemory = toggle.checked; await saveProject(p); renderProjectsView(p.id); };
+  const add = async () => {
+    const text = input.value.trim();
+    if (!text) return;
+    if (p.memory.length >= MAX_MEMORY) { toast(`Memory holds ${MAX_MEMORY} items. Forget some first.`); return; }
+    p.memory.push({ id: newId(), text, created: Date.now() });
+    input.value = ''; await saveProject(p); refresh();
+  };
+  input.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); add(); } };
+  const body = () => [
+    el('label', { className: 'check' }, toggle, "Use memory in this project's chats"),
+    el('p', { className: 'hint', textContent: 'Memory belongs to this project only. Press Remember under any message in a project chat to save it here.' }),
+    ...(p.memory.length ? p.memory.map(m => el('div', { className: 'mem' }, el('span', { textContent: m.text }),
+      el('button', { type: 'button', textContent: '✕', ariaLabel: 'Forget this', title: 'Forget this', onclick: async () => { p.memory = p.memory.filter(x => x !== m); await saveProject(p); refresh(); } })))
+      : [el('p', { className: 'hint', textContent: 'Nothing saved yet.' })]),
+    el('div', { className: 'row add-model' }, input, el('button', { type: 'button', textContent: 'Add', onclick: add })),
+  ];
+  const refresh = () => { $('pj-body').replaceChildren(...body()); renderProjectsView(p.id); input.focus(); };
+  openDialog('Project memory', body(), [{ label: 'Close', onclick: closeDialog }]);
+}
+async function remember(message) {
+  const project = projectById(current?.projectId);
+  if (!project) return;
+  if (project.memory.length >= MAX_MEMORY) { toast(`Memory holds ${MAX_MEMORY} items. Forget some first.`); return; }
+  const text = prompt('Save this to the project memory. You can shorten or edit it:', message.content.slice(0, 300))?.trim().slice(0, 500);
+  if (!text) return;
+  project.memory.push({ id: newId(), text, created: Date.now() });
+  await saveProject(project);
+  toast('Saved to the project memory');
+}
+async function startProjectChat(project, text) {
+  text = text.trim();
+  if (!text) { toast('Type your first message.'); return; }
+  temporary = false;
+  newChatProject = project.id;
+  select(null);
+  $('input').value = text; grow();
+  await send();
+}
+async function deleteProject(project) {
+  if (!confirm(`Delete the project "${project.name}"? Its chats stay in your history, but its instructions, files and memory are removed.`)) return;
+  for (const chat of chats.filter(c => c.projectId === project.id)) { delete chat.projectId; await db.saveChat(chat); }
+  await db.deleteProject(project.id);
+  projects = projects.filter(p => p !== project);
+  location.hash = 'projects';
 }
 
 /* ---------- startup ---------- */
@@ -700,6 +1008,8 @@ function grow() {
 async function init() {
   settings = { ...settings, ...(await db.getKV('settings')) };
   chats = await db.allChats();
+  projects = await db.allProjects();
+  ledger = (await db.getKV('usage')) || [];
   navigator.storage?.persist?.();
   applyTheme();
   renderModelButton(); renderProfile(); renderSidebar(); renderMessages();
@@ -742,8 +1052,15 @@ async function init() {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !matchMedia('(pointer: coarse)').matches) { e.preventDefault(); send(); }
   };
   $('stop').onclick = () => active?.controller.abort();
-  $('new-chat').onclick = () => { temporary = false; select(null); $('input').focus(); };
+  $('new-chat').onclick = () => { temporary = false; newChatProject = null; select(null); $('input').focus(); };
   $('temp-chat').onclick = toggleTemporary;
+  $('projects-btn').onclick = () => { document.body.classList.remove('menu-open'); location.hash = 'projects'; };
+  $('chat-usage').onclick = () => { location.hash = 'settings/usage'; };
+  for (const b of $('range').children) b.onclick = () => { usageRange = b.dataset.range; renderUsage(); };
+  $('clear-usage').onclick = async () => {
+    if (!confirm('Clear the usage history? The counts shown under each reply stay.')) return;
+    ledger = []; await db.setKV('usage', ledger); renderUsage();
+  };
   $('search').oninput = renderSidebar;
   $('menu').onclick = () => document.body.classList.toggle('menu-open');
   $('shade').onclick = () => document.body.classList.remove('menu-open');

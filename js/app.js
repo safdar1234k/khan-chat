@@ -369,13 +369,24 @@ function renderTemporary() {
   $('temp-pill').hidden = !(temporary || current?.temp);
   $('temp-chat').setAttribute('aria-pressed', String(temporary));
 }
-function toggleTemporary() {
-  if (active?.chat.temp) active.controller.abort();
-  stopVoice();
-  temporary = !temporary;
-  current = null;   // leaving a temporary chat discards it
+async function toggleTemporary() {
   document.body.classList.remove('menu-open');
-  renderSidebar(); renderMessages(); renderTemporary();
+  if (temporary) {
+    // Turning the mode off keeps the chat: it becomes an ordinary saved chat and stays open.
+    temporary = false;
+    if (current?.temp) {
+      delete current.temp;
+      chats.push(current);
+      try { await store(current); } catch { toast('Could not save. Your device storage may be full.'); }
+      toast('Chat saved');
+    }
+    renderSidebar(); renderTemporary();
+  } else {
+    stopVoice();
+    temporary = true;
+    current = null;   // a new, unsaved chat starts
+    renderSidebar(); renderMessages(); renderTemporary();
+  }
   $('input').focus();
 }
 

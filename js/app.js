@@ -1,5 +1,5 @@
 import * as db from './db.js';
-import { PROVIDERS, listModels, streamChat } from './providers.js';
+import { PROVIDERS, listModels, streamChat, supportsEffort } from './providers.js?v=5';
 import { render } from './markdown.js';
 
 const $ = id => document.getElementById(id);
@@ -9,7 +9,7 @@ const el = (tag, props = {}, ...children) => {
   return node;
 };
 
-let settings = { provider: 'openrouter', models: {}, modelLists: {}, keys: {}, system: '', temperature: '', maxTokens: '', theme: 'auto', profile: null, customModels: {} };
+let settings = { provider: 'openrouter', models: {}, modelLists: {}, keys: {}, system: '', temperature: '', maxTokens: '', theme: 'auto', profile: null, customModels: {}, reasoningModels: {}, effort: 'medium', mode: 'manual', voice: '', speechLang: '' };
 let chats = [];
 let current = null;   // null means an unsaved new chat
 let active = null;    // { chat, controller, done } while a reply is streaming
@@ -42,13 +42,17 @@ const selectedModel = () => (isConnected(settings.provider) && settings.models[s
 function renderModelButton() {
   $('model-btn').textContent = selectedModel() || 'Model';
   $('model-btn').title = selectedModel() ? `${PROVIDERS[settings.provider].name}: ${selectedModel()}` : 'Choose a model';
+  renderToolbar();
 }
 async function loadModels(id) {
   const used = JSON.stringify(settings.keys[id]);
-  const models = (await listModels(id, settings.keys[id])).sort();
+  const list = await listModels(id, settings.keys[id]);
+  const models = [...list].sort();
   if (used !== JSON.stringify(settings.keys[id])) return;   // key changed while loading
   settings.modelLists[id] = models;
+  settings.reasoningModels[id] = list.reasoning || [];
   refreshed.add(id);
+  renderToolbar();
   await persist();
 }
 function closeMenu() {
@@ -58,6 +62,7 @@ function closeMenu() {
   subProvider = null;
 }
 function openMenu() {
+  closePop();
   const ids = Object.keys(PROVIDERS).filter(isConnected);
   $('provider-list').replaceChildren(...ids.map(id => {
     const row = el('button', { type: 'button', className: id === settings.provider && selectedModel() ? 'chosen' : '', onclick: () => openSub(id) },
@@ -156,6 +161,203 @@ async function saveProfile(e) {
   renderProfile(); renderMessages();
 }
 
+/* ---------- toolbar: effort, tool permission ---------- */
+const EFFORTS = { low: 'Low', medium: 'Medium', high: 'High' };
+const MODES = {
+  manual: ['Manual', 'Ask me before using a tool'],
+  auto: ['Auto', 'Use tools without asking'],
+};
+const effortAvailable = () => supportsEffort(settings.provider, selectedModel(), settings.reasoningModels[settings.provider]);
+
+function renderToolbar() {
+  $('effort-btn').textContent = EFFORTS[settings.effort];
+  const on = effortAvailable();
+  $('effort-btn').classList.toggle('off', !on);
+  $('effort-btn').setAttribute('aria-disabled', String(!on));
+  $('effort-btn').title = on ? 'Thinking effort' : 'This model has no effort setting';
+  $('mode-btn').textContent = MODES[settings.mode][0];
+  $('mode-btn').title = MODES[settings.mode][1];
+}
+function closePop() {
+  $('tool-pop').hidden = true;
+  $('tool-pop').dataset.owner = '';
+}
+function togglePop(owner, side, ...nodes) {
+  const pop = $('tool-pop');
+  if (!pop.hidden && pop.dataset.owner === owner) { closePop(); return; }
+  closeMenu();
+  pop.dataset.owner = owner;
+  pop.className = side;
+  pop.replaceChildren(...nodes);
+  pop.hidden = false;
+}
+function choiceButton(label, detail, chosen, pick) {
+  const button = el('button', { type: 'button', className: chosen ? 'chosen' : '' }, el('span', { textContent: label }));
+  if (detail) button.append(el('small', { textContent: detail }));
+  button.setAttribute('aria-pressed', String(chosen));
+  button.onclick = async () => { pick(); renderToolbar(); closePop(); await persist(); };
+  return button;
+}
+function openEffort() {
+  if (!effortAvailable()) { toast(selectedModel() ? 'This model has no effort setting.' : 'Choose a model first.'); return; }
+  togglePop('effort', 'right', ...Object.entries(EFFORTS).map(([id, label]) => choiceButton(label, '', settings.effort === id, () => (settings.effort = id))));
+}
+function openMode() {
+  togglePop('mode', 'right',
+    ...Object.entries(MODES).map(([id, [label, detail]]) => choiceButton(label, detail, settings.mode === id, () => (settings.mode = id))),
+    el('p', { className: 'hint', textContent: 'KHAN Chat has no tools yet. Your choice is saved for when they are added.' }));
+}
+
+/* ---------- attachments ---------- */
+let pending = [];
+const MAX_FILES = 5;
+const TEXT_NAME = /\.(txt|md|csv|json|js|ts|py|java|c|cpp|h|html|css|xml|yml|yaml|sql|sh|log)$/i;
+const readDataURL = file => new Promise((resolve, reject) => {
+  const reader = new FileReader();
+  reader.onload = () => resolve(reader.result);
+  reader.onerror = () => reject(reader.error);
+  reader.readAsDataURL(file);
+});
+async function readAttachment(file) {
+  if (file.type.startsWith('image/')) {
+    const image = await createImageBitmap(file);
+    const scale = Math.min(1, 1568 / Math.max(image.width, image.height));
+    const canvas = el('canvas', { width: Math.round(image.width * scale), height: Math.round(image.height * scale) });
+    const g = canvas.getContext('2d');
+    g.fillStyle = '#fff'; g.fillRect(0, 0, canvas.width, canvas.height);
+    g.drawImage(image, 0, 0, canvas.width, canvas.height);
+    return { kind: 'image', name: file.name, data: canvas.toDataURL('image/jpeg', 0.9) };
+  }
+  if (file.type === 'application/pdf' || /\.pdf$/i.test(file.name)) {
+    if (file.size > 10e6) throw new Error('PDFs must be under 10 MB.');
+    const data = (await readDataURL(file)).replace(/^data:[^;,]*/, 'data:application/pdf');
+    return { kind: 'pdf', name: file.name, data };
+  }
+  if (file.type.startsWith('text/') || TEXT_NAME.test(file.name)) {
+    if (file.size > 300e3) throw new Error('Text files must be under 300 KB.');
+    return { kind: 'text', name: file.name, data: await file.text() };
+  }
+  throw new Error('Only images, PDFs and text files can be attached.');
+}
+async function addFiles(files) {
+  for (const file of files) {
+    if (pending.length >= MAX_FILES) { toast(`You can attach up to ${MAX_FILES} files.`); break; }
+    try { pending.push(await readAttachment(file)); }
+    catch (e) { toast(`${file.name}: ${e.message}`); }
+  }
+  renderAttachments();
+}
+function renderAttachments() {
+  $('attachments').replaceChildren(...pending.map((file, i) => el('span', { className: 'chip' },
+    el('span', { textContent: file.name }),
+    el('button', { type: 'button', textContent: '✕', ariaLabel: `Remove ${file.name}`, onclick: () => { pending.splice(i, 1); renderAttachments(); } }))));
+}
+function canRead(messages) {
+  const hasPdf = messages.some(m => m.files?.some(f => f.kind === 'pdf'));
+  if (!hasPdf || ['anthropic', 'gemini'].includes(settings.provider)) return true;
+  toast('Only Claude and Gemini can read PDFs. Choose one of them, or start a new chat.');
+  return false;
+}
+
+/* ---------- voice ---------- */
+const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
+const LANGUAGES = { '': 'Device default', 'en-US': 'English (US)', 'en-GB': 'English (UK)', 'ur-PK': 'Urdu', 'hi-IN': 'Hindi', 'ar-SA': 'Arabic', 'es-ES': 'Spanish', 'fr-FR': 'French', 'de-DE': 'German', 'zh-CN': 'Chinese' };
+let recognition = null;
+let voiceSession = 0;   // changes whenever voice chat stops, which ends the old loop
+let voiceOn = false;
+let stopSpeaking = null;
+
+const press = (id, on) => { $(id).setAttribute('aria-pressed', String(on)); };
+function listen({ continuous, onText }) {
+  return new Promise(resolve => {
+    const r = new Speech();
+    let heard = '', error = '';
+    r.lang = settings.speechLang || navigator.language;
+    r.continuous = continuous;
+    r.interimResults = true;
+    r.onresult = e => { heard = [...e.results].map(x => x[0].transcript).join('').trim(); onText?.(heard); };
+    r.onerror = e => {
+      error = e.error;
+      if (error === 'not-allowed' || error === 'service-not-allowed') toast('Allow the microphone in your browser to use voice.');
+      else if (error !== 'no-speech' && error !== 'aborted') toast(`Voice input failed (${error}).`);
+    };
+    r.onend = () => { if (recognition === r) recognition = null; resolve({ text: heard, error }); };
+    recognition = r;
+    try { r.start(); } catch { recognition = null; resolve({ text: '', error: 'start-failed' }); }
+  });
+}
+async function dictate() {
+  if (!Speech) { toast('This browser does not support voice input.'); return; }
+  if (voiceOn) stopVoice();
+  if (recognition) { recognition.stop(); return; }
+  const before = $('input').value.trim();
+  press('mic', true);
+  await listen({ continuous: true, onText: text => { $('input').value = [before, text].filter(Boolean).join(' '); grow(); } });
+  press('mic', false);
+}
+function speak(markdown) {
+  const plain = markdown.replace(/```[\s\S]*?(```|$)/g, ' Code is shown on screen. ').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/[*_#>`|~]/g, '');
+  // Short pieces, because some browsers cut off long speech.
+  const pieces = (plain.match(/[^.!?۔।\n]+[.!?۔।]*/g) || []).flatMap(s => s.match(/.{1,200}(\s|$)|.{1,200}/g) || []).map(s => s.trim()).filter(Boolean);
+  if (!pieces.length) return Promise.resolve();
+  const voice = speechSynthesis.getVoices().find(v => v.voiceURI === settings.voice);
+  return new Promise(resolve => {
+    stopSpeaking = resolve;
+    pieces.forEach((piece, i) => {
+      const u = new SpeechSynthesisUtterance(piece);
+      if (voice) u.voice = voice;
+      u.lang = voice?.lang || settings.speechLang || navigator.language;
+      if (i === pieces.length - 1) u.onend = u.onerror = () => resolve();
+      speechSynthesis.speak(u);
+    });
+  });
+}
+function stopVoice() {
+  if (!voiceOn) return;
+  voiceOn = false;
+  voiceSession++;
+  recognition?.abort();
+  speechSynthesis.cancel();
+  stopSpeaking?.();
+  press('voice-btn', false);
+}
+async function voiceChat() {
+  if (voiceOn) { stopVoice(); toast('Voice chat ended'); return; }
+  if (!Speech || !window.speechSynthesis) { toast('This browser does not support voice chat.'); return; }
+  if (!ready()) return;
+  recognition?.abort();
+  voiceOn = true;
+  const session = ++voiceSession;
+  press('voice-btn', true);
+  toast('Voice chat on. Speak now. Press the voice button again to end.');
+  let quiet = 0;
+  while (session === voiceSession) {
+    const { text, error } = await listen({ continuous: false, onText: t => { $('input').value = t; grow(); } });
+    if (session !== voiceSession) break;
+    if (error && error !== 'no-speech') break;
+    if (!text) { if (++quiet >= 3) break; continue; }
+    quiet = 0;
+    $('input').value = text;
+    const reply = await send();
+    if (session !== voiceSession || !reply || reply.error) break;
+    await speak(reply.content);
+  }
+  if (session === voiceSession) { stopVoice(); toast('Voice chat ended'); }
+}
+function openVoiceOptions() {
+  if (!window.speechSynthesis) { toast('This browser does not support voices.'); return; }
+  const picker = (label, key, entries) => {
+    const select = el('select', {}, ...entries.map(([value, textContent]) => el('option', { value, textContent })));
+    select.value = settings[key];
+    if (select.selectedIndex < 0) select.value = '';
+    select.onchange = async () => { settings[key] = select.value; await persist(); };
+    return el('label', {}, label, select);
+  };
+  togglePop('voice', 'left',
+    picker('Reading voice', 'voice', [['', 'Device default'], ...speechSynthesis.getVoices().map(v => [v.voiceURI, `${v.name} (${v.lang})`])]),
+    picker('Your speaking language', 'speechLang', Object.entries(LANGUAGES)));
+}
+
 /* ---------- sidebar ---------- */
 function renderSidebar() {
   const q = $('search').value.trim().toLowerCase();
@@ -169,6 +371,7 @@ function renderSidebar() {
   )));
 }
 function select(chat) {
+  stopVoice();
   current = chat;
   document.body.classList.remove('menu-open');
   renderSidebar(); renderMessages();
@@ -182,6 +385,7 @@ async function rename(chat) {
 }
 async function remove(chat) {
   if (!confirm(`Delete "${chat.title}"?`)) return;
+  if (current === chat) stopVoice();
   if (active?.chat === chat) { active.controller.abort(); await active.done; }
   await db.deleteChat(chat.id);
   chats = chats.filter(c => c !== chat);
@@ -195,7 +399,12 @@ async function copy(text) {
   catch { toast('Copy failed. Select the text and copy it manually.'); }
 }
 function fillBody(body, message) {
-  if (message.role === 'user') body.textContent = message.content;
+  if (message.role === 'user') {
+    const files = (message.files || []).map(f => f.kind === 'image'
+      ? el('img', { className: 'attached', src: f.data, alt: f.name })
+      : el('span', { className: 'chip', textContent: f.name }));
+    body.replaceChildren(...(files.length ? [el('div', { className: 'files' }, ...files)] : []), message.content);
+  }
   else body.innerHTML = render(message.content) || (message.error ? '' : '<p class="typing">Thinking…</p>');
 }
 function who(message) {
@@ -264,6 +473,7 @@ async function generate(chat) {
     const stream = streamChat(providerId, settings.keys[providerId], {
       model, messages: history, system: settings.system,
       temperature: settings.temperature, maxTokens: settings.maxTokens, signal: controller.signal,
+      effort: supportsEffort(providerId, model, settings.reasoningModels[providerId]) ? settings.effort : undefined,
     });
     for await (const piece of stream) {
       reply.content += piece;
@@ -278,21 +488,27 @@ async function generate(chat) {
     finish();
     renderSidebar(); renderMessages();
   }
+  return reply;
 }
 async function send() {
   const text = $('input').value.trim();
-  if (!text || !ready()) return;
+  if ((!text && !pending.length) || !ready()) return;
+  const message = { role: 'user', content: text, ...(pending.length && { files: pending }) };
+  if (!canRead([...(current?.messages || []), message])) return;
   if (!current) {
-    current = { id: newId(), title: text.slice(0, 48), messages: [], created: Date.now(), updated: Date.now() };
+    current = { id: newId(), title: (text || pending[0].name).slice(0, 48), messages: [], created: Date.now(), updated: Date.now() };
     chats.push(current);
   }
-  current.messages.push({ role: 'user', content: text });
+  current.messages.push(message);
+  pending = [];
+  renderAttachments();
   $('input').value = ''; grow();
-  await generate(current);
+  return generate(current);
 }
 async function regenerate(index) {
   if (!ready()) return;
   if (index < current.messages.length - 1 && !confirm('This removes the messages after this reply. Continue?')) return;
+  if (!canRead(current.messages.slice(0, index))) return;
   current.messages.splice(index);
   await generate(current);
 }
@@ -300,8 +516,10 @@ async function edit(index) {
   if (!ready()) return;
   const text = prompt('Edit your message (later messages will be replaced)', current.messages[index].content)?.trim();
   if (!text) return;
+  const { files } = current.messages[index];
+  if (!canRead(current.messages.slice(0, index + 1))) return;
   current.messages.splice(index);
-  current.messages.push({ role: 'user', content: text });
+  current.messages.push({ role: 'user', content: text, ...(files && { files }) });
   await generate(current);
 }
 
@@ -382,6 +600,7 @@ function route() {
   for (const panel of page.querySelectorAll('[data-panel]')) panel.hidden = panel.dataset.panel !== tab;
 }
 function openSettings() {
+  stopVoice(); closePop();
   closeMenu();
   document.body.classList.remove('menu-open');
   location.hash = 'settings/models';
@@ -397,8 +616,11 @@ function exportData() {
   el('a', { href: url, download: `khanchat-backup-${new Date().toISOString().slice(0, 10)}.json` }).click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
+const validFile = f => f && typeof f.name === 'string' && typeof f.data === 'string' && (f.kind === 'text' ||
+  (f.kind === 'image' && f.data.startsWith('data:image/')) || (f.kind === 'pdf' && f.data.startsWith('data:application/pdf')));
 const validChat = c => c && typeof c.id === 'string' && typeof c.title === 'string' && Array.isArray(c.messages) &&
-  c.messages.every(m => m && ['user', 'assistant'].includes(m.role) && typeof m.content === 'string');
+  c.messages.every(m => m && ['user', 'assistant'].includes(m.role) && typeof m.content === 'string' &&
+    (m.files === undefined || (Array.isArray(m.files) && m.files.every(validFile))));
 async function importData(file) {
   try {
     if (active) throw new Error('busy');
@@ -448,8 +670,18 @@ async function init() {
   };
   $('sub-back').onclick = () => { $('model-sub').hidden = true; subProvider = null; };
   $('model-search').oninput = () => renderOptions();
-  addEventListener('pointerdown', e => { if (!e.target.closest('#model-menu, #model-btn')) closeMenu(); });
-  addEventListener('keydown', e => { if (e.key === 'Escape') closeMenu(); });
+  $('attach').onclick = () => $('file-input').click();
+  $('file-input').onchange = async e => { const files = [...e.target.files]; e.target.value = ''; await addFiles(files); };
+  $('mic').onclick = dictate;
+  $('voice-btn').onclick = voiceChat;
+  $('voice-more').onclick = openVoiceOptions;
+  $('effort-btn').onclick = openEffort;
+  $('mode-btn').onclick = openMode;
+  addEventListener('pointerdown', e => {
+    if (!e.target.closest('#model-menu, #model-btn')) closeMenu();
+    if (!e.target.closest('#tool-pop, #voice-more, #effort-btn, #mode-btn')) closePop();
+  });
+  addEventListener('keydown', e => { if (e.key === 'Escape') { closeMenu(); closePop(); } });
   $('composer').onsubmit = e => { e.preventDefault(); send(); };
   $('input').oninput = grow;
   $('input').onkeydown = e => {

@@ -53,17 +53,58 @@ async function* sse(res) {
   }
 }
 
-// Drop empty turns and merge neighbours with the same role.
+// Which models accept a thinking-effort setting. Anything not listed here is left alone.
+export function supportsEffort(provider, model, reasoningModels = []) {
+  if (!model) return false;
+  if (provider === 'anthropic') return /^claude-(fable|mythos|opus-5|sonnet-5|haiku-5|opus-4-[5-8]|sonnet-4-6)/.test(model);
+  if (provider === 'openai') return /^(o[134]|gpt-5)/.test(model) && !/chat|search|image|audio|pro/.test(model);
+  if (provider === 'gemini') return /^gemini-(2\.5-(pro|flash)|[34])/.test(model) && !/image|tts|audio|live/.test(model);
+  if (provider === 'openrouter') return reasoningModels.includes(model);
+  return false;
+}
+
+// Drop empty turns, merge neighbours with the same role, and put text files into the message text.
 function clean(messages) {
   const out = [];
   for (const m of messages) {
-    if (!m.content) continue;
+    const files = m.files || [];
+    const text = [m.content, ...files.filter(f => f.kind === 'text').map(f => `Attached file "${f.name}":\n\n${f.data}`)].filter(Boolean).join('\n\n');
+    const media = files.filter(f => f.kind !== 'text');
+    if (!text && !media.length) continue;
     const last = out.at(-1);
-    if (last?.role === m.role) last.content += '\n\n' + m.content;
-    else out.push({ role: m.role, content: m.content });
+    if (last?.role === m.role) {
+      last.content = [last.content, text].filter(Boolean).join('\n\n');
+      last.media.push(...media);
+    } else out.push({ role: m.role, content: text, media: [...media] });
   }
   return out;
 }
+const splitData = url => {
+  const [head, data] = url.split(',');
+  return { type: head.slice(5).split(';')[0], data };
+};
+const openaiMessage = ({ role, content, media }) => ({
+  role,
+  content: media.length
+    ? [...(content ? [{ type: 'text', text: content }] : []), ...media.filter(f => f.kind === 'image').map(f => ({ type: 'image_url', image_url: { url: f.data } }))]
+    : content,
+});
+const anthropicMessage = ({ role, content, media }) => ({
+  role,
+  content: media.length
+    ? [...media.map(f => {
+        const { type, data } = splitData(f.data);
+        return { type: f.kind === 'pdf' ? 'document' : 'image', source: { type: 'base64', media_type: type, data } };
+      }), ...(content ? [{ type: 'text', text: content }] : [])]
+    : content,
+});
+const geminiMessage = ({ role, content, media }) => ({
+  role: role === 'assistant' ? 'model' : 'user',
+  parts: [...media.map(f => {
+    const { type, data } = splitData(f.data);
+    return { inlineData: { mimeType: type, data } };
+  }), ...(content ? [{ text: content }] : [])],
+});
 
 const hasTemp = t => t !== '' && t !== null && t !== undefined;
 
@@ -72,15 +113,20 @@ const adapters = {
     headers: key => ({ 'content-type': 'application/json', ...(key && { authorization: `Bearer ${key}` }) }),
     async listModels({ base, key }) {
       const j = await (await request(`${base}/models`, { headers: this.headers(key) })).json();
-      return (Array.isArray(j) ? j : j.data || []).map(m => m.id);
+      const list = Array.isArray(j) ? j : j.data || [];
+      const ids = list.map(m => m.id);
+      ids.reasoning = list.filter(m => m.supported_parameters?.includes('reasoning')).map(m => m.id);
+      return ids;
     },
-    async *stream({ base, key, model, messages, system, temperature, maxTokens, maxField, signal }) {
+    async *stream({ provider, base, key, model, messages, system, temperature, maxTokens, effort, maxField, signal }) {
       const body = {
         model, stream: true,
-        messages: [...(system ? [{ role: 'system', content: system }] : []), ...clean(messages)],
+        messages: [...(system ? [{ role: 'system', content: system }] : []), ...clean(messages).map(openaiMessage)],
       };
       if (hasTemp(temperature)) body.temperature = Number(temperature);
       if (maxTokens) body[maxField || 'max_tokens'] = Number(maxTokens);
+      if (effort && provider === 'openrouter') body.reasoning = { effort };
+      else if (effort) body.reasoning_effort = effort;
       const res = await request(`${base}/chat/completions`, { method: 'POST', headers: this.headers(key), body: JSON.stringify(body), signal });
       for await (const j of sse(res)) {
         const text = j.choices?.[0]?.delta?.content;
@@ -97,8 +143,10 @@ const adapters = {
       const j = await (await request(`${base}/models?limit=1000`, { headers: this.headers(key) })).json();
       return j.data.map(m => m.id);
     },
-    async *stream({ base, key, model, messages, system, temperature, maxTokens, signal }) {
-      const body = { model, stream: true, max_tokens: Number(maxTokens) || 4096, messages: clean(messages) };
+    async *stream({ base, key, model, messages, system, temperature, maxTokens, effort, signal }) {
+      // Thinking counts toward the limit, so leave more room when effort is set.
+      const body = { model, stream: true, max_tokens: Number(maxTokens) || (effort ? 16000 : 4096), messages: clean(messages).map(anthropicMessage) };
+      if (effort) body.output_config = { effort };
       if (system) body.system = system;
       if (hasTemp(temperature)) body.temperature = Math.min(Number(temperature), 1);
       const res = await request(`${base}/messages`, { method: 'POST', headers: this.headers(key), body: JSON.stringify(body), signal });
@@ -115,12 +163,17 @@ const adapters = {
         .filter(m => m.supportedGenerationMethods?.includes('generateContent'))
         .map(m => m.name.replace(/^models\//, ''));
     },
-    async *stream({ base, key, model, messages, system, temperature, maxTokens, signal }) {
-      const body = { contents: clean(messages).map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })) };
+    async *stream({ base, key, model, messages, system, temperature, maxTokens, effort, signal }) {
+      const body = { contents: clean(messages).map(geminiMessage) };
       if (system) body.systemInstruction = { parts: [{ text: system }] };
       const config = {};
       if (hasTemp(temperature)) config.temperature = Number(temperature);
       if (maxTokens) config.maxOutputTokens = Number(maxTokens);
+      if (effort) {
+        config.thinkingConfig = model.startsWith('gemini-2.5')
+          ? { thinkingBudget: { low: 1024, medium: 8192, high: 24576 }[effort] }
+          : { thinkingLevel: effort };
+      }
       body.generationConfig = config;
       const res = await request(`${base}/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`, { method: 'POST', headers: this.headers(key), body: JSON.stringify(body), signal });
       for await (const j of sse(res)) {
@@ -137,7 +190,7 @@ function resolve(id, config = {}) {
   const key = (config.key || '').trim();
   if (!key && !p.keyOptional) throw new Error(`Add your ${p.name} API key in Settings first.`);
   const base = (config.base || p.base).trim().replace(/\/+$/, '');
-  return { adapter: adapters[p.type], opts: { base, key, maxField: p.maxField } };
+  return { adapter: adapters[p.type], opts: { provider: id, base, key, maxField: p.maxField } };
 }
 export function listModels(id, config) {
   const { adapter, opts } = resolve(id, config);

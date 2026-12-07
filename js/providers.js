@@ -215,3 +215,63 @@ export function streamChat(id, config, params) {
   const { adapter, opts } = resolve(id, config);
   return adapter.stream({ ...opts, ...params });
 }
+
+/* ---------- image generation ---------- */
+export const IMAGE_ORDER = ['openai', 'gemini', 'xai', 'together', 'openrouter'];
+export const IMAGE_DEFAULTS = {
+  openai: 'gpt-image-1', gemini: 'gemini-2.5-flash-image', xai: 'grok-2-image',
+  together: 'black-forest-labs/FLUX.1-schnell', openrouter: 'google/gemini-2.5-flash-image',
+};
+// Names that point to an image model, minus audio, embedding and similar models that share the words.
+export const isImageModel = m => /(image|imagen|dall-e|flux|stable-diffusion|sdxl)/i.test(m) && !/(tts|audio|embed|moderation|transcribe|realtime|vision|speech|whisper)/i.test(m);
+
+async function urlToDataUrl(url, signal) {
+  const res = await (window.__TAURI__?.http?.fetch || fetch)(url, { signal });
+  if (!res.ok) throw new Error('The provider sent a link to the image, but it could not be downloaded.');
+  const blob = await res.blob();
+  return new Promise((ok, fail) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => fail(new Error('The image could not be read.')); r.readAsDataURL(blob); });
+}
+const asDataUrl = (b64, mime = 'image/png') => `data:${mime};base64,${b64}`;
+
+// Returns { data: 'data:image/...;base64,...' }. Each provider uses its own API shape.
+export async function generateImage(id, config, { model, prompt, signal }) {
+  const { opts } = resolve(id, config);
+  const json = body => ({ method: 'POST', signal, body: JSON.stringify(body) });
+  const bearer = { 'content-type': 'application/json', authorization: `Bearer ${opts.key}` };
+  if (id === 'gemini') {
+    const imagen = /^imagen/i.test(model);
+    const url = `${opts.base}/models/${encodeURIComponent(model)}:${imagen ? 'predict' : 'generateContent'}`;
+    const headers = { 'content-type': 'application/json', 'x-goog-api-key': opts.key };
+    const body = imagen
+      ? { instances: [{ prompt }], parameters: { sampleCount: 1 } }
+      : { contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { responseModalities: ['TEXT', 'IMAGE'] } };
+    const j = await (await request(url, { ...json(body), headers })).json();
+    if (imagen) {
+      const p = j.predictions?.[0];
+      if (p?.bytesBase64Encoded) return { data: asDataUrl(p.bytesBase64Encoded, p.mimeType) };
+    } else {
+      for (const part of j.candidates?.[0]?.content?.parts || []) {
+        const d = part.inlineData || part.inline_data;
+        if (d?.data) return { data: asDataUrl(d.data, d.mimeType || d.mime_type) };
+      }
+    }
+    throw new Error('The model did not return an image. It may not be an image model, or it refused the request.');
+  }
+  if (id === 'openrouter') {
+    const j = await (await request(`${opts.base}/chat/completions`, { ...json({ model, messages: [{ role: 'user', content: prompt }], modalities: ['image', 'text'] }), headers: bearer })).json();
+    const url = j.choices?.[0]?.message?.images?.[0]?.image_url?.url;
+    if (url) return { data: url.startsWith('data:') ? url : await urlToDataUrl(url, signal) };
+    throw new Error('The model did not return an image. It may not be an image model.');
+  }
+  // OpenAI, xAI and Together share the /images/generations shape.
+  const body = { model, prompt };
+  if (id === 'openai') { if (!/^gpt-image|^chatgpt-image/i.test(model)) body.response_format = 'b64_json'; }
+  else if (id === 'xai') body.response_format = 'b64_json';
+  else if (id === 'together') { body.response_format = 'base64'; body.n = 1; if (/schnell/i.test(model)) body.steps = 4; }
+  else throw new Error('This provider does not support image generation here.');
+  const j = await (await request(`${opts.base}/images/generations`, { ...json(body), headers: bearer })).json();
+  const item = j.data?.[0];
+  if (item?.b64_json) return { data: asDataUrl(item.b64_json) };
+  if (item?.url) return { data: await urlToDataUrl(item.url, signal) };
+  throw new Error('The provider did not return an image.');
+}

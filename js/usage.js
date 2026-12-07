@@ -50,14 +50,15 @@ export function summarize(ledger, range, now = Date.now()) {
     indexOf = t => { const d = new Date(t); return Math.max(0, (d.getFullYear() - base.getFullYear()) * 12 + d.getMonth() - base.getMonth()); };
   }
 
-  const total = { input: 0, output: 0, replies: 0, estimated: 0 };
+  const total = { input: 0, output: 0, replies: 0, estimated: 0, images: 0 };
   const models = new Map();
   for (const e of entries) {
+    const key = priceKey(e.p, e.m);
+    const row = models.get(key) || { provider: e.p, model: e.m, input: 0, output: 0, replies: 0, images: 0 };
+    if (e.g) { total.images += e.g; row.images += e.g; models.set(key, row); continue; }   // an image entry: counted by picture, not tokens
     total.input += e.i; total.output += e.o; total.replies++; total.estimated += e.e ? 1 : 0;
     const b = buckets[Math.min(buckets.length - 1, indexOf(e.t))];
     b.input += e.i; b.output += e.o;
-    const key = priceKey(e.p, e.m);
-    const row = models.get(key) || { provider: e.p, model: e.m, input: 0, output: 0, replies: 0 };
     row.input += e.i; row.output += e.o; row.replies++;
     models.set(key, row);
   }

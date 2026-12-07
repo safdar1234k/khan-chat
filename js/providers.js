@@ -108,6 +108,31 @@ const geminiMessage = ({ role, content, media }) => ({
 
 const hasTemp = t => t !== '' && t !== null && t !== undefined;
 
+// OpenAI and xAI run web search through the Responses API, not chat completions.
+async function* responsesStream({ headers, base, model, messages, system, maxTokens, effort, onUsage, onSource, onStatus, signal }) {
+  const input = clean(messages).map(m => ({
+    role: m.role,
+    content: m.media.some(f => f.kind === 'image')
+      ? [...(m.content ? [{ type: 'input_text', text: m.content }] : []), ...m.media.filter(f => f.kind === 'image').map(f => ({ type: 'input_image', image_url: f.data }))]
+      : m.content,
+  }));
+  const body = { model, stream: true, input, tools: [{ type: 'web_search' }] };
+  if (system) body.instructions = system;
+  if (maxTokens) body.max_output_tokens = Number(maxTokens);
+  if (effort) body.reasoning = { effort };
+  const res = await request(`${base}/responses`, { method: 'POST', headers, body: JSON.stringify(body), signal });
+  for await (const j of sse(res)) {
+    if (j.type === 'error' || j.type === 'response.failed') throw new Error(j.message || j.error?.message || j.response?.error?.message || 'The provider reported an error.');
+    if (j.type === 'response.output_text.delta' && j.delta) yield j.delta;
+    else if (/^response\.web_search_call\.(in_progress|searching)$/.test(j.type || '')) onStatus?.('Searching the web');
+    else if (j.type === 'response.output_text.annotation.added' && j.annotation?.url) onSource?.({ url: j.annotation.url, title: j.annotation.title, cited: true });
+    else if (j.type === 'response.completed') {
+      const u = j.response?.usage;
+      if (u) onUsage?.({ input: u.input_tokens, output: u.output_tokens });
+    }
+  }
+}
+
 const adapters = {
   openai: {
     headers: key => ({ 'content-type': 'application/json', ...(key && { authorization: `Bearer ${key}` }) }),
@@ -124,7 +149,11 @@ const adapters = {
       }
       return ids;
     },
-    async *stream({ provider, base, key, model, messages, system, temperature, maxTokens, effort, maxField, includeUsage, onUsage, signal }) {
+    async *stream({ provider, base, key, model, messages, system, temperature, maxTokens, effort, maxField, includeUsage, onUsage, search, onSource, onStatus, signal }) {
+      if (search && (provider === 'openai' || provider === 'xai')) {
+        yield* responsesStream({ headers: this.headers(key), base, model, messages, system, maxTokens, effort, onUsage, onSource, onStatus, signal });
+        return;
+      }
       const body = {
         model, stream: true,
         messages: [...(system ? [{ role: 'system', content: system }] : []), ...clean(messages).map(openaiMessage)],
@@ -151,10 +180,11 @@ const adapters = {
       const j = await (await request(`${base}/models?limit=1000`, { headers: this.headers(key) })).json();
       return j.data.map(m => m.id);
     },
-    async *stream({ base, key, model, messages, system, temperature, maxTokens, effort, onUsage, signal }) {
+    async *stream({ base, key, model, messages, system, temperature, maxTokens, effort, onUsage, search, onSource, onStatus, signal }) {
       // Thinking counts toward the limit, so leave more room when effort is set.
       const body = { model, stream: true, max_tokens: Number(maxTokens) || (effort ? 16000 : 4096), messages: clean(messages).map(anthropicMessage) };
       if (effort) body.output_config = { effort };
+      if (search) body.tools = [{ type: 'web_search_20250305', name: 'web_search', max_uses: 5 }];
       if (system) body.system = system;
       if (hasTemp(temperature)) body.temperature = Math.min(Number(temperature), 1);
       const res = await request(`${base}/messages`, { method: 'POST', headers: this.headers(key), body: JSON.stringify(body), signal });
@@ -165,6 +195,13 @@ const adapters = {
         }
         if (j.type === 'message_delta' && j.usage?.output_tokens) onUsage?.({ output: j.usage.output_tokens });
         if (j.type === 'content_block_delta' && j.delta?.type === 'text_delta') yield j.delta.text;
+        if (j.type === 'content_block_delta' && j.delta?.type === 'citations_delta' && j.delta.citation?.url) onSource?.({ url: j.delta.citation.url, title: j.delta.citation.title, cited: true });
+        if (j.type === 'content_block_start' && j.content_block?.type === 'server_tool_use') onStatus?.('Searching the web');
+        if (j.type === 'content_block_start' && j.content_block?.type === 'web_search_tool_result') {
+          const found = j.content_block.content;
+          if (Array.isArray(found)) for (const r of found) onSource?.({ url: r.url, title: r.title });
+          else if (found?.error_code) onStatus?.('');
+        }
       }
     },
   },
@@ -176,8 +213,9 @@ const adapters = {
         .filter(m => m.supportedGenerationMethods?.includes('generateContent'))
         .map(m => m.name.replace(/^models\//, ''));
     },
-    async *stream({ base, key, model, messages, system, temperature, maxTokens, effort, onUsage, signal }) {
+    async *stream({ base, key, model, messages, system, temperature, maxTokens, effort, onUsage, search, onSource, onStatus, signal }) {
       const body = { contents: clean(messages).map(geminiMessage) };
+      if (search) body.tools = [{ google_search: {} }];
       if (system) body.systemInstruction = { parts: [{ text: system }] };
       const config = {};
       if (hasTemp(temperature)) config.temperature = Number(temperature);
@@ -192,6 +230,9 @@ const adapters = {
       for await (const j of sse(res)) {
         const u = j.usageMetadata;
         if (u) onUsage?.({ input: u.promptTokenCount, output: (u.candidatesTokenCount || 0) + (u.thoughtsTokenCount || 0) });
+        const grounding = j.candidates?.[0]?.groundingMetadata;
+        if (grounding?.webSearchQueries?.length) onStatus?.('Searching the web');
+        for (const c of grounding?.groundingChunks || []) if (c.web?.uri) onSource?.({ url: c.web.uri, title: c.web.title, cited: true });
         for (const part of j.candidates?.[0]?.content?.parts || []) {
           if (part.text && !part.thought) yield part.text;
         }
@@ -274,4 +315,26 @@ export async function generateImage(id, config, { model, prompt, signal }) {
   if (item?.b64_json) return { data: asDataUrl(item.b64_json) };
   if (item?.url) return { data: await urlToDataUrl(item.url, signal) };
   throw new Error('The provider did not return an image.');
+}
+
+/* ---------- web search for providers without their own ---------- */
+export const NATIVE_SEARCH = ['anthropic', 'gemini', 'openai', 'xai'];
+
+// Tavily search, called straight from the browser with the user's own key.
+export async function webSearch(key, query, signal) {
+  let res;
+  try {
+    res = await (window.__TAURI__?.http?.fetch || fetch)('https://api.tavily.com/search', {
+      method: 'POST', signal,
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
+      body: JSON.stringify({ query: query.slice(0, 380), max_results: 5, search_depth: 'basic' }),
+    });
+  } catch (e) {
+    if (e.name === 'AbortError') throw e;
+    throw new Error('Could not reach the search service. The browser may be blocking it; the desktop app does not have this limit.');
+  }
+  if (res.status === 401 || res.status === 403) throw new Error('The search key was not accepted. Check it in Settings.');
+  if (!res.ok) throw new Error(`The search service returned error ${res.status}.`);
+  const j = await res.json();
+  return (j.results || []).filter(r => /^https?:\/\//.test(r.url)).map(r => ({ title: r.title || r.url, url: r.url, content: String(r.content || '').slice(0, 700) }));
 }

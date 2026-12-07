@@ -9,7 +9,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/icon-192.png">
-  <link rel="stylesheet" href="styles.css?v=11">
+  <link rel="stylesheet" href="styles.css?v=12">
 </head>
 <body>
   <aside>
@@ -17,6 +17,7 @@
     <button id="new-chat" class="primary">+ Start a chat</button>
     <input id="search" type="search" placeholder="Search chats" aria-label="Search chats">
     <button id="projects-btn" type="button">📁 Projects</button>
+    <button id="compare-btn" type="button">⇄ Compare models</button>
     <ul id="chat-list"></ul>
     <button id="install" hidden>Install app</button>
     <button id="me" title="Edit profile"><span id="me-avatar" class="avatar"></span><span id="me-name"></span></button>
@@ -33,6 +34,7 @@
       <button id="open-settings" class="icon-btn" type="button" aria-label="Settings" title="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.400 15a1.700 1.700 0 0 0 .3 1.800l.1.100a2 2 0 1 1-2.800 2.800l-.1-.1a1.700 1.700 0 0 0-1.800-.3 1.700 1.700 0 0 0-1 1.500V21a2 2 0 1 1-4 0v-.1a1.700 1.700 0 0 0-1.100-1.500 1.700 1.700 0 0 0-1.800.3l-.1.1a2 2 0 1 1-2.800-2.800l.1-.1a1.700 1.700 0 0 0 .3-1.800 1.700 1.700 0 0 0-1.500-1H3a2 2 0 1 1 0-4h.1a1.700 1.700 0 0 0 1.500-1.100 1.700 1.700 0 0 0-.3-1.800l-.1-.1a2 2 0 1 1 2.800-2.800l.1.1a1.700 1.700 0 0 0 1.800.3H9a1.700 1.700 0 0 0 1-1.500V3a2 2 0 1 1 4 0v.1a1.700 1.700 0 0 0 1 1.500 1.700 1.700 0 0 0 1.800-.3l.1-.1a2 2 0 1 1 2.800 2.800l-.1.1a1.700 1.700 0 0 0-.3 1.800V9a1.700 1.700 0 0 0 1.500 1H21a2 2 0 1 1 0 4h-.1a1.700 1.700 0 0 0-1.500 1z"/></svg></button>
     </header>
     <section id="projects-view" hidden></section>
+    <section id="compare-view" hidden></section>
     <div id="scroller">
       <div id="welcome">
         <h1 id="greeting">Hello</h1>
@@ -163,6 +165,6 @@
     </form>
   </dialog>
   <div id="toast" role="status" hidden></div>
-  <script type="module" src="js/app.js?v=11"></script>
+  <script type="module" src="js/app.js?v=12"></script>
 </body>
 </html>

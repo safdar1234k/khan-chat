@@ -1,6 +1,6 @@
-import * as db from './db.js?v=11';
-import { PROVIDERS, listModels, streamChat, supportsEffort } from './providers.js?v=11';
-import { estimateTokens, fmtTokens, fmtCost, priceKey, priceFor, costOf, summarize, chartSVG } from './usage.js?v=11';
+import * as db from './db.js?v=12';
+import { PROVIDERS, listModels, streamChat, supportsEffort } from './providers.js?v=12';
+import { estimateTokens, fmtTokens, fmtCost, priceKey, priceFor, costOf, summarize, chartSVG } from './usage.js?v=12';
 import { render } from './markdown.js';
 
 const $ = id => document.getElementById(id);
@@ -527,6 +527,134 @@ function downloadArtifact() {
   setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
 
+/* ---------- compare two models ---------- */
+const SEP = '\u0001';
+let cmp = { running: null, prompt: '', sides: [null, null] };   // sides: { provider, model, reply, body }
+function compareChoices() {
+  const out = [];
+  for (const id of Object.keys(PROVIDERS).filter(isConnected)) {
+    const models = [...new Set([...(settings.customModels[id] || []), ...(settings.modelLists[id] || [])])];
+    if (models.length) out.push({ id, models });
+  }
+  return out;
+}
+function modelSelect(choices, saved, fallback) {
+  const select = el('select', { 'aria-label': 'Model' });
+  for (const { id, models } of choices) {
+    const group = el('optgroup', { label: PROVIDERS[id].name });
+    for (const m of models) group.append(el('option', { value: id + SEP + m, textContent: m }));
+    select.append(group);
+  }
+  const want = saved && [...select.options].some(o => o.value === saved) ? saved : fallback;
+  if (want) select.value = want;
+  return select;
+}
+function renderCompare() {
+  const view = $('compare-view');
+  const choices = compareChoices();
+  const wrap = el('div', { className: 'pj-wrap' }, el('h1', { textContent: 'Compare models' }));
+  if (!choices.length) {
+    wrap.append(el('p', { className: 'hint', textContent: 'Connect a provider and let its models load first. Open Settings, add an API key, then pick a model once so the list is loaded.' }));
+    view.replaceChildren(wrap); return;
+  }
+  wrap.append(el('p', { className: 'hint', textContent: 'Send one question to two models and read both answers side by side. Text only. Press "Use this answer" to keep one as a normal chat and continue it. Both answers count in Usage.' }));
+  const first = choices[0].id + SEP + choices[0].models[0];
+  const second = choices.length > 1 || choices[0].models.length > 1 ? (choices[1] ? choices[1].id + SEP + choices[1].models[0] : choices[0].id + SEP + choices[0].models[1]) : first;
+  const saved = settings.compare || [];
+  const selects = [modelSelect(choices, saved[0], first), modelSelect(choices, saved[1], second)];
+  const input = el('textarea', { rows: 2, placeholder: 'Ask both models…', ariaLabel: 'Question', value: cmp.prompt });
+  const go = el('button', { type: 'button', className: 'primary', textContent: 'Send to both' });
+  const stop = el('button', { type: 'button', textContent: 'Stop', hidden: true });
+  const cols = el('div', { className: 'cmp-cols', id: 'cmp-cols' });
+  const syncButtons = () => { go.hidden = !!cmp.running; stop.hidden = !cmp.running; };
+  go.onclick = async () => {
+    const text = input.value.trim();
+    if (!text) return;
+    cmp.prompt = text;
+    settings.compare = selects.map(s => s.value); persist();
+    await runCompare(text, selects.map(s => s.value), cols, syncButtons);
+  };
+  stop.onclick = () => cmp.running?.abort();
+  input.onkeydown = e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) go.click(); };
+  wrap.append(el('div', { className: 'cmp-pick' }, ...selects), el('div', { className: 'cmp-ask' }, input, go, stop), cols);
+  view.replaceChildren(wrap);
+  if (cmp.sides[0]) { drawColumns(cols); }
+  syncButtons();
+}
+function drawColumns(cols) {
+  cols.replaceChildren(...cmp.sides.map((s, i) => {
+    const body = el('div', { className: 'body' });
+    s.body = body;
+    const actions = el('div', { className: 'actions' },
+      el('button', { type: 'button', textContent: 'Copy', onclick: () => copy(s.reply.content) }),
+      el('button', { type: 'button', textContent: 'Use this answer', onclick: () => useCompareAnswer(i) }));
+    s.actions = actions;
+    const col = el('div', { className: 'cmp-col' }, el('h3', { textContent: `${PROVIDERS[s.provider].name} · ${s.model}` }), body, actions);
+    paintSide(s);
+    return col;
+  }));
+}
+function paintSide(s) {
+  if (!s.body) return;
+  const live = cmp.running && !s.reply.done;
+  s.body.innerHTML = render(s.reply.content) || (live ? '<p class="typing"><span class="wave"><i></i><i></i><i></i></span><span class="shimmer">Thinking</span></p>' : '');
+  s.body.parentElement.querySelectorAll('.error, .meta').forEach(n => n.remove());
+  if (s.reply.error) s.body.after(el('div', { className: 'error', textContent: s.reply.error }));
+  if (s.reply.usage && s.reply.done) s.actions.append(el('span', { className: 'meta', textContent: usageLine(s.reply) }));
+}
+async function runCompare(text, values, cols, syncButtons) {
+  if (cmp.running) return;
+  const controller = new AbortController();
+  cmp.running = controller;
+  cmp.sides = values.map(v => {
+    const [provider, model] = v.split(SEP);
+    return { provider, model, reply: { role: 'assistant', content: '', model, provider } };
+  });
+  drawColumns(cols); syncButtons();
+  const history = [{ role: 'user', content: text }];
+  const system = settings.system || '';
+  await Promise.allSettled(cmp.sides.map(async s => {
+    let queued = false;
+    try {
+      const stream = streamChat(s.provider, settings.keys[s.provider], {
+        model: s.model, messages: history, system,
+        temperature: settings.temperature, maxTokens: settings.maxTokens, signal: controller.signal,
+        onUsage: u => { s.reply.usage = { ...s.reply.usage, ...Object.fromEntries(Object.entries(u).filter(([, v]) => v != null)) }; },
+        effort: supportsEffort(s.provider, s.model, settings.reasoningModels[s.provider]) ? settings.effort : undefined,
+      });
+      for await (const piece of stream) {
+        s.reply.content += piece;
+        if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; paintSide(s); }); }
+      }
+      if (!s.reply.content) s.reply.error = 'The model returned an empty reply.';
+    } catch (e) {
+      s.reply.error = e.name === 'AbortError' ? 'Stopped.' : e.message;
+    } finally {
+      s.reply.done = true;
+      finishUsage(s.reply, system, history, {});
+      paintSide(s);
+    }
+  }));
+  cmp.running = null;
+  if (location.hash === '#compare') syncButtons();
+}
+async function useCompareAnswer(i) {
+  const s = cmp.sides[i];
+  if (!s?.reply.content) { toast('This model gave no answer to keep.'); return; }
+  const now = Date.now();
+  const { done, ...reply } = s.reply;
+  const chat = { id: newId(), title: cmp.prompt.slice(0, 48), created: now, updated: now,
+    messages: [{ role: 'user', content: cmp.prompt }, { ...reply, error: undefined }] };
+  chats.push(chat);
+  settings.provider = s.provider; settings.models[s.provider] = s.model;
+  await db.saveChat(chat); await persist();
+  renderModelButton();
+  history.replaceState(null, '', location.pathname + location.search);
+  route();
+  select(chat);
+  toast('Saved as a chat. You can continue it here.');
+}
+
 /* ---------- sending ---------- */
 function ready() {
   if (active) { toast('Wait for the current reply, or press Stop.'); return false; }
@@ -711,9 +839,12 @@ function route() {
   const match = hash.match(/^#settings(?:\/(\w+))?$/);
   const page = $('settings-page');
   const view = hash.match(/^#projects$|^#project\/([\w-]+)$/);
-  document.body.classList.toggle('view-projects', !!view);
+  const compare = hash === '#compare';
+  document.body.classList.toggle('view-projects', !!view || compare);
   $('projects-view').hidden = !view;
+  $('compare-view').hidden = !compare;
   if (view) renderProjectsView(view[1]);
+  if (compare) renderCompare();
   if (!match) { page.hidden = true; return; }
   const tab = TABS.includes(match[1]) ? match[1] : 'models';
   if (page.hidden) { fillSettings(); page.hidden = false; }
@@ -933,7 +1064,7 @@ function projectContext(project) {
   return parts.join('\n\n');
 }
 function leaveViews() {
-  if (!/^#project/.test(location.hash)) return;
+  if (!/^#(project|compare)/.test(location.hash)) return;
   history.replaceState(null, '', location.pathname + location.search);
   route();
 }
@@ -1162,6 +1293,7 @@ async function init() {
   $('stop').onclick = () => active?.controller.abort();
   $('new-chat').onclick = () => { temporary = false; newChatProject = null; select(null); $('input').focus(); };
   $('temp-chat').onclick = toggleTemporary;
+  $('compare-btn').onclick = () => { document.body.classList.remove('menu-open'); location.hash = 'compare'; };
   $('projects-btn').onclick = () => { document.body.classList.remove('menu-open'); location.hash = 'projects'; };
   $('chat-usage').onclick = () => { location.hash = 'settings/usage'; };
   for (const b of $('range').children) b.onclick = () => { usageRange = b.dataset.range; renderUsage(); };
@@ -1186,7 +1318,7 @@ async function init() {
   $('export').onclick = exportData;
   $('import').onclick = () => $('import-file').click();
   $('import-file').onchange = e => { if (e.target.files[0]) importData(e.target.files[0]); e.target.value = ''; };
-  $('messages').onclick = e => {
+  $('messages').onclick = $('compare-view').onclick = e => {
     if (e.target.classList.contains('copy-code')) copy(e.target.closest('.code').querySelector('code').textContent);
     if (e.target.classList.contains('preview-code')) {
       const box = e.target.closest('.code');

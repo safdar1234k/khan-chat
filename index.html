@@ -9,7 +9,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/icon-192.png">
-  <link rel="stylesheet" href="styles.css?v=13">
+  <link rel="stylesheet" href="styles.css?v=14">
 </head>
 <body>
   <aside>
@@ -59,7 +59,7 @@
           <div id="model-options"></div>
         </div>
       </div>
-      <div id="intent-bar" hidden><span>Make this an image?</span><button type="button" id="intent-yes" class="primary">Make an image</button><button type="button" id="intent-no">Send as text</button></div>
+      <div id="intent-bar" hidden><span id="intent-text">Make this an image?</span><button type="button" id="intent-yes" class="primary">Make an image</button><button type="button" id="intent-no">Send as text</button></div>
       <form id="composer">
         <div id="attachments"></div>
         <div class="box">
@@ -114,6 +114,8 @@
         <div id="keys"></div>
         <label>Image model (used when you ask for a picture)<select id="image-model"></select></label>
         <p class="hint">Automatic picks an image model from the providers you connected (OpenAI, Gemini, xAI, Together, OpenRouter, in that order). You can also start a message with /image to make a picture for sure.</p>
+        <label>Web search key (optional, from tavily.com)<input id="search-key" type="password" autocomplete="off" placeholder="tvly-..."></label>
+        <p class="hint">Claude, OpenAI, Gemini and xAI search the web by themselves. For the other providers, add a Tavily key here. Searches are billed by those services, not counted in Usage. The key stays on this device.</p>
         <label>Temperature (blank = model default; some models reject it)<input id="temperature" type="number" min="0" max="2" step="0.1"></label>
         <label>Max reply tokens (blank = default)<input id="max-tokens" type="number" min="1" step="1"></label>
       </div>
@@ -168,6 +170,6 @@
     </form>
   </dialog>
   <div id="toast" role="status" hidden></div>
-  <script type="module" src="js/app.js?v=13"></script>
+  <script type="module" src="js/app.js?v=14"></script>
 </body>
 </html>

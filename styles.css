@@ -281,3 +281,6 @@ body.view-projects #chat-usage { display:none; }
 .generated { display:block; max-width:min(100%, 520px); border-radius:10px; border:1px solid var(--line); margin:6px 0; }
 #intent-bar { display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:8px 12px; margin-bottom:6px; border:1px solid var(--line); border-radius:12px; background:var(--card); font-size:14px; }
 #intent-bar span { flex:1; min-width:120px; }
+.sources { display:flex; flex-wrap:wrap; gap:4px 12px; align-items:baseline; margin:8px 0 4px; font-size:13px; color:var(--muted); }
+.sources a { color:var(--accent); overflow-wrap:anywhere; text-decoration:none; }
+.sources a:hover { text-decoration:underline; }

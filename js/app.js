@@ -1,6 +1,6 @@
-import * as db from './db.js?v=13';
-import { PROVIDERS, listModels, streamChat, supportsEffort, generateImage, isImageModel, IMAGE_ORDER, IMAGE_DEFAULTS } from './providers.js?v=13';
-import { estimateTokens, fmtTokens, fmtCost, priceKey, priceFor, costOf, summarize, chartSVG } from './usage.js?v=13';
+import * as db from './db.js?v=14';
+import { PROVIDERS, listModels, streamChat, supportsEffort, generateImage, isImageModel, IMAGE_ORDER, IMAGE_DEFAULTS, NATIVE_SEARCH, webSearch } from './providers.js?v=14';
+import { estimateTokens, fmtTokens, fmtCost, priceKey, priceFor, costOf, summarize, chartSVG } from './usage.js?v=14';
 import { render } from './markdown.js';
 
 const $ = id => document.getElementById(id);
@@ -10,7 +10,7 @@ const el = (tag, props = {}, ...children) => {
   return node;
 };
 
-let settings = { provider: 'openrouter', models: {}, modelLists: {}, keys: {}, system: '', temperature: '', maxTokens: '', theme: 'auto', profile: null, customModels: {}, reasoningModels: {}, effort: 'medium', mode: 'manual', voice: '', speechLang: '', prices: {}, listPrices: {}, imageModel: 'auto', imagePrices: {} };
+let settings = { provider: 'openrouter', models: {}, modelLists: {}, keys: {}, system: '', temperature: '', maxTokens: '', theme: 'auto', profile: null, customModels: {}, reasoningModels: {}, effort: 'medium', mode: 'manual', voice: '', speechLang: '', prices: {}, listPrices: {}, imageModel: 'auto', imagePrices: {}, searchKey: '' };
 let chats = [];
 let current = null;   // null means an unsaved new chat
 let temporary = false;   // true while a temporary chat is open or about to start
@@ -214,7 +214,7 @@ function openEffort() {
 function openMode() {
   togglePop('mode', 'right',
     ...Object.entries(MODES).map(([id, [label, detail]]) => choiceButton(label, detail, settings.mode === id, () => (settings.mode = id))),
-    el('p', { className: 'hint', textContent: 'KHAN Chat has no tools yet. Your choice is saved for when they are added.' }));
+    el('p', { className: 'hint', textContent: 'Web search: Manual asks before searching when a question needs fresh information. Auto searches by itself. Start a message with /search to search for sure.' }));
 }
 
 /* ---------- attachments ---------- */
@@ -454,7 +454,7 @@ function fillBody(body, message) {
   }
   else {
     body.innerHTML = render(message.content) || (message.error || !isLive(message) ? '' :
-      `<p class="typing"><span class="wave"><i></i><i></i><i></i></span><span class="shimmer">${message.slow ? 'Still connecting…' : message.imagePrompt ? 'Creating your image' : 'Thinking'}</span></p>`);
+      `<p class="typing"><span class="wave"><i></i><i></i><i></i></span><span class="shimmer">${message.slow ? 'Still connecting…' : message.imagePrompt ? 'Creating your image' : message.status || 'Thinking'}</span></p>`);
     if (message.content && isLive(message)) {
       body.insertAdjacentHTML('beforeend', '<div class="live"><span class="wave"><i></i><i></i><i></i></span><span class="shimmer">Writing</span></div>');
     }
@@ -483,6 +483,8 @@ function messageNode(message, index) {
   if (message.usage) actions.append(el('span', { className: 'meta', textContent: usageLine(message), title: 'Tokens used by this reply' }));
   const node = el('article', { className: message.role },
     who(message), body);
+  const src = message.role === 'assistant' && sourcesNode(message);
+  if (src) node.append(src);
   if (message.error) node.append(el('div', { className: 'error', textContent: message.content ? message.error : `${message.error} This message will not be sent again unless you press Retry.` }));
   node.append(actions);
   return node;
@@ -660,6 +662,26 @@ async function useCompareAnswer(i) {
   toast('Saved as a chat. You can continue it here.');
 }
 
+/* ---------- web search ---------- */
+const canSearch = id => NATIVE_SEARCH.includes(id) || !!settings.searchKey;
+// Wording that usually needs fresh information. Used to decide when to ask (Manual) or use the search key (Auto).
+const needsWeb = t => /\b(latest|news|today|tonight|yesterday|tomorrow|current|currently|right now|recent|recently|breaking|price of|prices|cost of|weather|forecast|score|scores|release date|who won|stock|exchange rate|this week|this month|this year|trending|202\d)\b/i.test(t);
+function addSource(reply, s) {
+  if (!s?.url || !/^https?:\/\//.test(s.url)) return;
+  reply.sources ||= [];
+  const known = reply.sources.find(x => x.url === s.url);
+  if (known) { if (s.cited) known.cited = true; return; }
+  reply.sources.push({ url: s.url, title: s.title || s.url, ...(s.cited && { cited: true }) });
+}
+// Cited pages first; if the provider named none, show everything it found.
+const shownSources = reply => { const all = reply.sources || []; const cited = all.filter(s => s.cited); return (cited.length ? cited : all).slice(0, 8); };
+function sourcesNode(message) {
+  const list = shownSources(message);
+  if (!list.length) return null;
+  return el('div', { className: 'sources' }, el('b', { textContent: 'Sources' }),
+    ...list.map((s, i) => el('a', { href: s.url, target: '_blank', rel: 'noopener noreferrer', textContent: `${i + 1}. ${s.title}`, title: s.url })));
+}
+
 /* ---------- image generation ---------- */
 // 'yes' = clearly asks for a picture, 'maybe' = mentions one, 'no' = ordinary text.
 function imageIntent(text) {
@@ -703,13 +725,16 @@ function renderImageSetting() {
   select.value = [...select.options].some(o => o.value === settings.imageModel) ? settings.imageModel : 'auto';
 }
 let intentAnswer = null;
-function askImage() {
+function askBar(question, yes, no) {
+  $('intent-text').textContent = question; $('intent-yes').textContent = yes; $('intent-no').textContent = no;
   $('intent-bar').hidden = false;
   return new Promise(resolve => {
     intentAnswer?.(false);
     intentAnswer = answer => { intentAnswer = null; $('intent-bar').hidden = true; resolve(answer); };
   });
 }
+const askImage = () => askBar('Make this an image?', 'Make an image', 'Send as text');
+const askSearch = () => askBar('Search the web for this?', 'Search the web', 'Answer without searching');
 function downloadImage(message) {
   const data = message.images[0].data;
   const ext = (data.match(/^data:image\/(\w+)/) || [])[1] || 'png';
@@ -778,12 +803,12 @@ function finishUsage(reply, system, history, chat) {
   reply.usage = { input, output, ...(estimated && { estimated: true }) };
   if (!chat.temp) logUsage({ t: Date.now(), p: reply.provider, m: reply.model, i: input, o: output, ...(estimated && { e: 1 }) });
 }
-async function generate(chat) {
+async function generate(chat, { search = false } = {}) {
   const providerId = settings.provider;
   const model = selectedModel();
   const history = sendable(chat.messages);
   const project = chat.projectId && projectById(chat.projectId);
-  const system = [settings.system, project && projectContext(project)].filter(Boolean).join('\n\n');
+  let system = [settings.system, project && projectContext(project)].filter(Boolean).join('\n\n');
   const reply = { role: 'assistant', content: '', model, provider: providerId };
   chat.messages.push(reply);
   chat.updated = Date.now();
@@ -806,8 +831,29 @@ async function generate(chat) {
   const slowTimer = setTimeout(() => { if (!reply.content) { reply.slow = true; paint(); } }, 10000);
   try {
     await store(chat);
+    let nativeSearch = search && NATIVE_SEARCH.includes(providerId);
+    if (search && !nativeSearch) {
+      // The provider has no search of its own: look the question up first and hand the results to the model.
+      reply.status = 'Searching the web'; paint();
+      try {
+        const query = [...history].reverse().find(m => m.role === 'user')?.content || '';
+        const found = await webSearch(settings.searchKey, query, controller.signal);
+        if (found.length) {
+          for (const r of found) addSource(reply, { ...r, cited: true });
+          system = [system, 'Web search results for the latest question. Use them when helpful and cite them as [1], [2] by number:\n' +
+            found.map((r, i) => `[${i + 1}] ${r.title} (${r.url})\n${r.content}`).join('\n\n')].filter(Boolean).join('\n\n');
+        }
+      } catch (e) {
+        if (e.name === 'AbortError') throw e;
+        toast(`${e.message} Answering without the web.`);
+      }
+      delete reply.status;
+    }
     const stream = streamChat(providerId, settings.keys[providerId], {
       model, messages: history, system,
+      search: nativeSearch,
+      onSource: s => addSource(reply, s),
+      onStatus: t => { if (!reply.content) { reply.status = t || undefined; paint(); } },
       temperature: settings.temperature, maxTokens: settings.maxTokens, signal: controller.signal,
       onUsage: u => { reply.usage = { ...reply.usage, ...Object.fromEntries(Object.entries(u).filter(([, v]) => v != null)) }; },
       effort: supportsEffort(providerId, model, settings.reasoningModels[providerId]) ? settings.effort : undefined,
@@ -821,7 +867,7 @@ async function generate(chat) {
     reply.error = e.name === 'AbortError' ? 'Stopped.' : e.message;
   } finally {
     clearTimeout(slowTimer);
-    delete reply.slow;
+    delete reply.slow; delete reply.status;
     active = null;
     finishUsage(reply, system, history, chat);
     try { await store(chat); } catch { toast('Could not save. Your device storage may be full.'); }
@@ -844,8 +890,18 @@ async function send() {
   }
   const text = $('input').value.trim();
   if ((!text && !pending.length) || !ready()) return;
-  const message = { role: 'user', content: text, ...(pending.length && { files: pending }) };
+  const forcedSearch = !pending.length && text.match(/^\/search\s+([\s\S]+)/i);
+  const message = { role: 'user', content: forcedSearch ? forcedSearch[1].trim() : text, ...(pending.length && { files: pending }) };
   if (!canRead(sendable([...(current?.messages || []), message]))) return;
+  let search = false;
+  if (forcedSearch) {
+    search = canSearch(settings.provider);
+    if (!search) toast('Web search needs a provider with built-in search (Claude, OpenAI, Gemini, xAI) or a search key in Settings. Answering without it.');
+  } else if (canSearch(settings.provider) && !pending.length) {
+    if (settings.mode === 'auto') search = NATIVE_SEARCH.includes(settings.provider) || needsWeb(text);
+    else if (needsWeb(text)) search = await askSearch();
+    if (active) { toast('Wait for the current reply, or press Stop.'); return; }
+  }
   if (!current) {
     current = { id: newId(), title: (text || pending[0].name).slice(0, 48), messages: [], created: Date.now(), updated: Date.now(), ...(temporary && { temp: true }), ...(newChatProject && { projectId: newChatProject }) };
     newChatProject = null;
@@ -855,7 +911,7 @@ async function send() {
   pending = [];
   renderAttachments();
   $('input').value = ''; grow();
-  return generate(current);
+  return generate(current, { search });
 }
 async function regenerate(index) {
   if (!ready()) return;
@@ -940,6 +996,7 @@ function fillSettings() {
   }));
   renderImageSetting();
   $('system').value = settings.system;
+  $('search-key').value = settings.searchKey || '';
   $('temperature').value = settings.temperature;
   $('max-tokens').value = settings.maxTokens;
   renderThemes();
@@ -1442,7 +1499,7 @@ async function init() {
   for (const b of $('settings-page').querySelectorAll('[data-tab]')) {
     b.onclick = () => { history.replaceState(null, '', `#settings/${b.dataset.tab}`); route(); };
   }
-  for (const [input, key] of [['system', 'system'], ['temperature', 'temperature'], ['max-tokens', 'maxTokens']]) {
+  for (const [input, key] of [['system', 'system'], ['temperature', 'temperature'], ['max-tokens', 'maxTokens'], ['search-key', 'searchKey']]) {
     $(input).onchange = async () => { settings[key] = $(input).value; await persist(); toast('Saved'); };
   }
   addEventListener('hashchange', route);

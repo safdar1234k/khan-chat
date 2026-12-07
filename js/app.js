@@ -1,6 +1,6 @@
-import * as db from './db.js?v=12';
-import { PROVIDERS, listModels, streamChat, supportsEffort } from './providers.js?v=12';
-import { estimateTokens, fmtTokens, fmtCost, priceKey, priceFor, costOf, summarize, chartSVG } from './usage.js?v=12';
+import * as db from './db.js?v=13';
+import { PROVIDERS, listModels, streamChat, supportsEffort, generateImage, isImageModel, IMAGE_ORDER, IMAGE_DEFAULTS } from './providers.js?v=13';
+import { estimateTokens, fmtTokens, fmtCost, priceKey, priceFor, costOf, summarize, chartSVG } from './usage.js?v=13';
 import { render } from './markdown.js';
 
 const $ = id => document.getElementById(id);
@@ -10,7 +10,7 @@ const el = (tag, props = {}, ...children) => {
   return node;
 };
 
-let settings = { provider: 'openrouter', models: {}, modelLists: {}, keys: {}, system: '', temperature: '', maxTokens: '', theme: 'auto', profile: null, customModels: {}, reasoningModels: {}, effort: 'medium', mode: 'manual', voice: '', speechLang: '', prices: {}, listPrices: {} };
+let settings = { provider: 'openrouter', models: {}, modelLists: {}, keys: {}, system: '', temperature: '', maxTokens: '', theme: 'auto', profile: null, customModels: {}, reasoningModels: {}, effort: 'medium', mode: 'manual', voice: '', speechLang: '', prices: {}, listPrices: {}, imageModel: 'auto', imagePrices: {} };
 let chats = [];
 let current = null;   // null means an unsaved new chat
 let temporary = false;   // true while a temporary chat is open or about to start
@@ -448,9 +448,13 @@ function fillBody(body, message) {
       : el('span', { className: 'chip', textContent: f.name }));
     body.replaceChildren(...(files.length ? [el('div', { className: 'files' }, ...files)] : []), message.content);
   }
+  else if (message.images?.length) {
+    body.replaceChildren(...message.images.map(i => el('img', { className: 'generated', src: i.data, alt: message.imagePrompt || 'Generated image' })),
+      el('p', { className: 'hint', textContent: message.content }));
+  }
   else {
     body.innerHTML = render(message.content) || (message.error || !isLive(message) ? '' :
-      `<p class="typing"><span class="wave"><i></i><i></i><i></i></span><span class="shimmer">${message.slow ? 'Still connecting…' : 'Thinking'}</span></p>`);
+      `<p class="typing"><span class="wave"><i></i><i></i><i></i></span><span class="shimmer">${message.slow ? 'Still connecting…' : message.imagePrompt ? 'Creating your image' : 'Thinking'}</span></p>`);
     if (message.content && isLive(message)) {
       body.insertAdjacentHTML('beforeend', '<div class="live"><span class="wave"><i></i><i></i><i></i></span><span class="shimmer">Writing</span></div>');
     }
@@ -475,6 +479,7 @@ function messageNode(message, index) {
   if (current?.projectId && message.content && projectById(current.projectId)) {
     actions.append(el('button', { textContent: 'Remember', title: 'Save this to the project memory', onclick: () => remember(message) }));
   }
+  if (message.images?.length) actions.append(el('button', { textContent: 'Download', onclick: () => downloadImage(message) }));
   if (message.usage) actions.append(el('span', { className: 'meta', textContent: usageLine(message), title: 'Tokens used by this reply' }));
   const node = el('article', { className: message.role },
     who(message), body);
@@ -655,6 +660,98 @@ async function useCompareAnswer(i) {
   toast('Saved as a chat. You can continue it here.');
 }
 
+/* ---------- image generation ---------- */
+// 'yes' = clearly asks for a picture, 'maybe' = mentions one, 'no' = ordinary text.
+function imageIntent(text) {
+  const t = text.trim();
+  if (/\b(svg|html|css|canvas|ascii|code|script|function|program|emoji|regex)\b/i.test(t)) return 'no';
+  const thing = '(image|picture|photo|photograph|illustration|drawing|painting|sketch|logo|poster|icon|wallpaper|portrait|artwork|render|cartoon|avatar|banner|thumbnail)';
+  if (new RegExp(`^(please\\s+)?(can|could|would|will)?\\s*(you\\s+)?(please\\s+)?(draw|paint|sketch|illustrate|generate|create|make|design|render|produce|imagine)\\b.{0,40}\\b${thing}\\b`, 'i').test(t)) return 'yes';
+  if (/^(please\s+)?(draw|paint|sketch|illustrate)\b/i.test(t) && t.length < 200) return 'yes';
+  if (new RegExp(`\\b${thing}\\s+of\\b`, 'i').test(t) && /\b(generate|create|make|draw|show|give|want|need|produce)\b/i.test(t)) return 'yes';
+  if (new RegExp(`\\b${thing}\\b`, 'i').test(t) && /\b(generate|create|make|draw|design|want|need|show)\b/i.test(t)) return 'maybe';
+  return 'no';
+}
+function imageCandidates() {
+  const out = [];
+  for (const id of IMAGE_ORDER.filter(isConnected)) {
+    const names = [...new Set([...(settings.customModels[id] || []), ...(settings.modelLists[id] || [])])].filter(isImageModel);
+    const list = [...new Set([IMAGE_DEFAULTS[id], ...names])];
+    for (const model of list) out.push({ provider: id, model });
+  }
+  return out;
+}
+// Picks the image model: the user's choice, or the first connected provider in the automatic order.
+function imageTarget() {
+  const choice = settings.imageModel;
+  if (choice === 'off') return null;
+  if (choice && choice !== 'auto') {
+    const [provider, model] = choice.split(SEP);
+    return PROVIDERS[provider] && isConnected(provider) ? { provider, model } : null;
+  }
+  for (const id of IMAGE_ORDER.filter(isConnected)) {
+    const names = [...new Set([...(settings.customModels[id] || []), ...(settings.modelLists[id] || [])])].filter(isImageModel);
+    return { provider: id, model: names.includes(IMAGE_DEFAULTS[id]) ? IMAGE_DEFAULTS[id] : names[0] || IMAGE_DEFAULTS[id] };
+  }
+  return null;
+}
+function renderImageSetting() {
+  const select = $('image-model');
+  select.replaceChildren(el('option', { value: 'auto', textContent: 'Automatic' }),
+    ...imageCandidates().map(c => el('option', { value: c.provider + SEP + c.model, textContent: `${c.model} (${shortName(c.provider)})` })),
+    el('option', { value: 'off', textContent: 'Off (never make pictures)' }));
+  select.value = [...select.options].some(o => o.value === settings.imageModel) ? settings.imageModel : 'auto';
+}
+let intentAnswer = null;
+function askImage() {
+  $('intent-bar').hidden = false;
+  return new Promise(resolve => {
+    intentAnswer?.(false);
+    intentAnswer = answer => { intentAnswer = null; $('intent-bar').hidden = true; resolve(answer); };
+  });
+}
+function downloadImage(message) {
+  const data = message.images[0].data;
+  const ext = (data.match(/^data:image\/(\w+)/) || [])[1] || 'png';
+  el('a', { href: data, download: `khan-chat-image.${ext === 'jpeg' ? 'jpg' : ext}` }).click();
+}
+async function sendImage(prompt, target) {
+  if (active) { toast('Wait for the current reply, or press Stop.'); return; }
+  const raw = $('input').value.trim();
+  if (!current) {
+    current = { id: newId(), title: prompt.slice(0, 48), messages: [], created: Date.now(), updated: Date.now(), ...(temporary && { temp: true }), ...(newChatProject && { projectId: newChatProject }) };
+    newChatProject = null;
+    if (!temporary) chats.push(current);
+  }
+  current.messages.push({ role: 'user', content: raw });
+  $('input').value = ''; grow();
+  await imageReply(current, prompt, target);
+}
+async function imageReply(chat, prompt, target = imageTarget()) {
+  if (!target) { toast('No image model found. Connect OpenAI, Gemini, xAI, Together or OpenRouter in Settings.'); return; }
+  const reply = { role: 'assistant', content: '', model: target.model, provider: target.provider, imagePrompt: prompt };
+  chat.messages.push(reply);
+  chat.updated = Date.now();
+  const controller = new AbortController();
+  let finish;
+  active = { chat, controller, reply, done: new Promise(r => (finish = r)) };
+  renderSidebar(); renderMessages();
+  try {
+    await store(chat);
+    const { data } = await generateImage(target.provider, settings.keys[target.provider], { model: target.model, prompt, signal: controller.signal });
+    reply.images = [{ data }];
+    reply.content = `Image for: “${prompt.length > 160 ? prompt.slice(0, 160) + '…' : prompt}”`;
+    if (!chat.temp) logUsage({ t: Date.now(), p: target.provider, m: target.model, i: 0, o: 0, g: 1 });
+  } catch (e) {
+    reply.error = e.name === 'AbortError' ? 'Stopped.' : e.message;
+  } finally {
+    active = null;
+    try { await store(chat); } catch { toast('Could not save. Your device storage may be full.'); }
+    finish();
+    renderSidebar(); renderMessages();
+  }
+}
+
 /* ---------- sending ---------- */
 function ready() {
   if (active) { toast('Wait for the current reply, or press Stop.'); return false; }
@@ -734,6 +831,17 @@ async function generate(chat) {
   return reply;
 }
 async function send() {
+  const raw = $('input').value.trim();
+  if (!raw && !pending.length) return;
+  if (!pending.length && settings.imageModel !== 'off') {
+    const forced = raw.match(/^\/image\s+([\s\S]+)/i);
+    const target = imageTarget();
+    if (forced && !target) { toast('No image model found. Connect OpenAI, Gemini, xAI, Together or OpenRouter in Settings.'); return; }
+    if (target && (forced || imageIntent(raw) === 'yes' || (imageIntent(raw) === 'maybe' && await askImage()))) {
+      return sendImage(forced ? forced[1].trim() : raw, target);
+    }
+    $('intent-bar').hidden = true;
+  }
   const text = $('input').value.trim();
   if ((!text && !pending.length) || !ready()) return;
   const message = { role: 'user', content: text, ...(pending.length && { files: pending }) };
@@ -753,7 +861,9 @@ async function regenerate(index) {
   if (!ready()) return;
   if (index < current.messages.length - 1 && !confirm('This removes the messages after this reply. Continue?')) return;
   if (!canRead(current.messages.slice(0, index))) return;
+  const imagePrompt = current.messages[index].imagePrompt;
   current.messages.splice(index);
+  if (imagePrompt) { await imageReply(current, imagePrompt); return; }
   await generate(current);
 }
 async function edit(index) {
@@ -828,6 +938,7 @@ function fillSettings() {
         el('input', { type: 'url', value: saved.base || '', placeholder: p.base, id: `base-${id}`, onchange: () => saveKey(id) })),
       addModelField(id));
   }));
+  renderImageSetting();
   $('system').value = settings.system;
   $('temperature').value = settings.temperature;
   $('max-tokens').value = settings.maxTokens;
@@ -1013,32 +1124,50 @@ async function setPrice(key, inValue, outValue) {
 function renderUsage(keepPrices = false) {
   for (const b of $('range').children) b.classList.toggle('chosen', b.dataset.range === usageRange);
   const s = summarize(ledger, usageRange);
-  let cost = 0, unpriced = 0, anyPriced = false;
+  let cost = 0, unpriced = 0, anyPriced = false, unpricedImages = 0;
   const rows = [...s.models.values()].map(m => {
     const price = priceFor(settings, m.provider, m.model);
-    if (price) { anyPriced = true; cost += costOf(m, price); } else unpriced += m.input + m.output;
-    return { ...m, cost: price ? costOf(m, price) : null };
-  }).sort((a, b) => b.input + b.output - (a.input + a.output));
+    const each = settings.imagePrices?.[priceKey(m.provider, m.model)];
+    let own = null;
+    if (m.input || m.output) {
+      if (price) { anyPriced = true; own = costOf(m, price); } else unpriced += m.input + m.output;
+    }
+    if (m.images) {
+      if (each) { anyPriced = true; own = (own || 0) + m.images * each; } else unpricedImages += m.images;
+    }
+    if (own !== null) cost += own;
+    return { ...m, cost: own };
+  }).sort((a, b) => (b.input + b.output + b.images * 1000) - (a.input + a.output + a.images * 1000));
 
   const card = (label, value, note) => el('div', { className: 'card' }, el('small', { textContent: label }), el('b', { textContent: value }), el('small', { textContent: note }));
   $('usage-cards').replaceChildren(
     card('Tokens', fmtTokens(s.input + s.output), `${fmtTokens(s.input)} in · ${fmtTokens(s.output)} out`),
-    card('Cost', anyPriced ? fmtCost(cost) : '—', unpriced ? `${fmtTokens(unpriced)} tokens have no price set` : anyPriced ? 'Using the prices below' : 'Set a price below'),
-    card('Replies', String(s.replies), s.estimated ? `${s.estimated} counted by estimate (~)` : 'Counted by the provider'));
+    card('Cost', anyPriced ? fmtCost(cost) : '—', unpriced || unpricedImages ? 'Some usage has no price set' : anyPriced ? 'Using the prices below' : 'Set a price below'),
+    card('Replies', String(s.replies), s.estimated ? `${s.estimated} counted by estimate (~)` : 'Counted by the provider'),
+    ...(s.images ? [card('Images', String(s.images), 'Pictures made')] : []));
   $('usage-chart').innerHTML = s.replies ? chartSVG(s.buckets) : '';
-  if (!s.replies) $('usage-chart').textContent = 'No usage in this period yet.';
+  if (!s.replies) $('usage-chart').textContent = s.images ? 'No token usage in this period.' : 'No usage in this period yet.';
 
   const top = Math.max(1, ...rows.map(r => r.input + r.output));
   $('usage-models').replaceChildren(...(rows.length ? rows.map(r => el('div', { className: 'mrow' },
     el('div', { className: 'top' },
       el('span', { textContent: `${r.model} (${shortName(r.provider)})` }),
-      el('span', { textContent: `${fmtTokens(r.input + r.output)} tokens${r.cost === null ? '' : ` · ${fmtCost(r.cost)}`}` })),
-    el('div', { className: 'bar' }, el('i', { style: `width:${Math.round(((r.input + r.output) / top) * 100)}%` })))) : [el('p', { className: 'hint', textContent: 'Nothing to show yet.' })]));
+      el('span', { textContent: `${[r.input + r.output ? `${fmtTokens(r.input + r.output)} tokens` : '', r.images ? `${r.images} ${r.images === 1 ? 'image' : 'images'}` : ''].filter(Boolean).join(' · ')}${r.cost === null ? '' : ` · ${fmtCost(r.cost)}`}` })),
+    el('div', { className: 'bar' }, el('i', { style: `width:${Math.round(((r.input + r.output || top) / top) * 100)}%` })))) : [el('p', { className: 'hint', textContent: 'Nothing to show yet.' })]));
 
   if (keepPrices) return;
   const everUsed = [...summarize(ledger, 'all').models.values()];
   $('usage-prices').replaceChildren(...(everUsed.length ? everUsed.map(m => {
     const key = priceKey(m.provider, m.model);
+    if (m.images && !m.input && !m.output) {
+      const field = el('input', { type: 'number', min: '0', step: 'any', value: settings.imagePrices?.[key] ?? '', placeholder: '0' });
+      field.onchange = async () => {
+        settings.imagePrices = { ...settings.imagePrices };
+        if (field.value === '' || !(+field.value >= 0)) delete settings.imagePrices[key]; else settings.imagePrices[key] = +field.value;
+        await persist(); renderUsage(true);
+      };
+      return el('div', { className: 'price-row' }, el('span', { textContent: `${m.model} (${shortName(m.provider)})` }), el('label', {}, 'Price per image $', field));
+    }
     const set = settings.prices[key], auto = settings.listPrices[key];
     const inField = el('input', { type: 'number', min: '0', step: 'any', value: set?.in ?? '', placeholder: auto ? String(+auto.in.toFixed(4)) : '0' });
     const outField = el('input', { type: 'number', min: '0', step: 'any', value: set?.out ?? '', placeholder: auto ? String(+auto.out.toFixed(4)) : '0' });
@@ -1293,6 +1422,9 @@ async function init() {
   $('stop').onclick = () => active?.controller.abort();
   $('new-chat').onclick = () => { temporary = false; newChatProject = null; select(null); $('input').focus(); };
   $('temp-chat').onclick = toggleTemporary;
+  $('intent-yes').onclick = () => intentAnswer?.(true);
+  $('intent-no').onclick = () => intentAnswer?.(false);
+  $('image-model').onchange = async e => { settings.imageModel = e.target.value; await persist(); };
   $('compare-btn').onclick = () => { document.body.classList.remove('menu-open'); location.hash = 'compare'; };
   $('projects-btn').onclick = () => { document.body.classList.remove('menu-open'); location.hash = 'projects'; };
   $('chat-usage').onclick = () => { location.hash = 'settings/usage'; };

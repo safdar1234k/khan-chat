@@ -9,7 +9,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/icon-192.png">
-  <link rel="stylesheet" href="styles.css?v=12">
+  <link rel="stylesheet" href="styles.css?v=13">
 </head>
 <body>
   <aside>
@@ -59,6 +59,7 @@
           <div id="model-options"></div>
         </div>
       </div>
+      <div id="intent-bar" hidden><span>Make this an image?</span><button type="button" id="intent-yes" class="primary">Make an image</button><button type="button" id="intent-no">Send as text</button></div>
       <form id="composer">
         <div id="attachments"></div>
         <div class="box">
@@ -111,6 +112,8 @@
         <h1>Models</h1>
         <p class="hint">Add an API key to connect a provider. Changes save automatically. Keys are stored only in this browser and sent only to the provider's server address. Do not save keys on a shared computer.</p>
         <div id="keys"></div>
+        <label>Image model (used when you ask for a picture)<select id="image-model"></select></label>
+        <p class="hint">Automatic picks an image model from the providers you connected (OpenAI, Gemini, xAI, Together, OpenRouter, in that order). You can also start a message with /image to make a picture for sure.</p>
         <label>Temperature (blank = model default; some models reject it)<input id="temperature" type="number" min="0" max="2" step="0.1"></label>
         <label>Max reply tokens (blank = default)<input id="max-tokens" type="number" min="1" step="1"></label>
       </div>
@@ -165,6 +168,6 @@
     </form>
   </dialog>
   <div id="toast" role="status" hidden></div>
-  <script type="module" src="js/app.js?v=12"></script>
+  <script type="module" src="js/app.js?v=13"></script>
 </body>
 </html>

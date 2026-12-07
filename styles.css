@@ -278,3 +278,6 @@ body.view-projects #chat-usage { display:none; }
 .cmp-col { border:1px solid var(--line); border-radius:12px; background:var(--card); padding:12px; min-width:0; overflow-wrap:anywhere; }
 .cmp-col h3 { margin:0 0 8px; font-size:14px; color:var(--muted); }
 @media (max-width:760px) { .cmp-pick, .cmp-cols { grid-template-columns:1fr; } }
+.generated { display:block; max-width:min(100%, 520px); border-radius:10px; border:1px solid var(--line); margin:6px 0; }
+#intent-bar { display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:8px 12px; margin-bottom:6px; border:1px solid var(--line); border-radius:12px; background:var(--card); font-size:14px; }
+#intent-bar span { flex:1; min-width:120px; }

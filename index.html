@@ -9,18 +9,33 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/icon-192.png">
-  <link rel="stylesheet" href="styles.css?v=14">
+  <link rel="stylesheet" href="styles.css?v=15">
 </head>
 <body>
   <aside>
-    <div class="brand"><img src="icons/icon-192.png" alt="">KHAN Chat</div>
-    <button id="new-chat" class="primary">+ Start a chat</button>
-    <input id="search" type="search" placeholder="Search chats" aria-label="Search chats">
-    <button id="projects-btn" type="button">📁 Projects</button>
-    <button id="compare-btn" type="button">⇄ Compare models</button>
-    <ul id="chat-list"></ul>
+    <nav class="side-nav">
+      <button id="new-chat" type="button"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>New chat</span></button>
+      <button id="search-btn" type="button"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg><span>Search</span></button>
+      <div id="search-row" hidden><input id="search" type="search" placeholder="Search chats" aria-label="Search chats"></div>
+      <button id="projects-btn" type="button"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4.5h8M6.5 8h11"/><rect x="4.5" y="11.5" width="15" height="8" rx="2"/></svg><span>Projects</span></button>
+      <button id="compare-btn" type="button"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h14l-3-3M20 16H6l3 3"/></svg><span>Compare models</span></button>
+    </nav>
+    <div class="side-scroll">
+      <section id="pinned-sec" hidden>
+        <button id="pinned-head" class="sec-head" type="button" aria-expanded="true"><span>Pinned</span><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></button>
+        <ul id="pinned-list" class="side-list"></ul>
+      </section>
+      <section id="recents-sec">
+        <button id="recents-head" class="sec-head" type="button" aria-expanded="true"><span>Recents</span><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></button>
+        <ul id="chat-list" class="side-list"></ul>
+        <button id="view-all" class="view-all" type="button" hidden>View all</button>
+      </section>
+    </div>
     <button id="install" hidden>Install app</button>
-    <button id="me" title="Edit profile"><span id="me-avatar" class="avatar"></span><span id="me-name"></span></button>
+    <div class="me-row">
+      <button id="me" type="button" title="Edit profile"><span id="me-avatar" class="avatar small"></span><span id="me-name"></span><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></button>
+      <button id="get-app" type="button" class="icon-btn" title="Download the desktop app" aria-label="Download the desktop app"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="13" height="10" rx="1.5"/><path d="M7 19h5M9.5 15v4"/><rect x="17" y="9" width="4" height="9" rx="1"/></svg></button>
+    </div>
   </aside>
   <div id="shade"></div>
   <main>
@@ -170,6 +185,6 @@
     </form>
   </dialog>
   <div id="toast" role="status" hidden></div>
-  <script type="module" src="js/app.js?v=14"></script>
+  <script type="module" src="js/app.js?v=15"></script>
 </body>
 </html>

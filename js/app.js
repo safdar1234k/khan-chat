@@ -1,6 +1,6 @@
-import * as db from './db.js?v=14';
-import { PROVIDERS, listModels, streamChat, supportsEffort, generateImage, isImageModel, IMAGE_ORDER, IMAGE_DEFAULTS, NATIVE_SEARCH, webSearch } from './providers.js?v=14';
-import { estimateTokens, fmtTokens, fmtCost, priceKey, priceFor, costOf, summarize, chartSVG } from './usage.js?v=14';
+import * as db from './db.js?v=15';
+import { PROVIDERS, listModels, streamChat, supportsEffort, generateImage, isImageModel, IMAGE_ORDER, IMAGE_DEFAULTS, NATIVE_SEARCH, webSearch } from './providers.js?v=15';
+import { estimateTokens, fmtTokens, fmtCost, priceKey, priceFor, costOf, summarize, chartSVG } from './usage.js?v=15';
 import { render } from './markdown.js';
 
 const $ = id => document.getElementById(id);
@@ -398,16 +398,58 @@ async function toggleTemporary() {
 }
 
 /* ---------- sidebar ---------- */
+const RECENT_LIMIT = 7;
+let showAllRecents = false;
+function closeRowMenu() { document.querySelector('.row-menu')?.remove(); }
+function rowMenu(button, items) {
+  closeRowMenu();
+  const menu = el('div', { className: 'row-menu', role: 'menu' }, ...items.map(([label, fn, danger]) =>
+    el('button', { type: 'button', role: 'menuitem', className: danger ? 'danger' : '', textContent: label, onclick: () => { closeRowMenu(); fn(); } })));
+  document.body.append(menu);
+  const r = button.getBoundingClientRect();
+  menu.style.left = Math.max(8, Math.min(r.left, innerWidth - menu.offsetWidth - 8)) + 'px';
+  menu.style.top = Math.min(r.bottom + 4, innerHeight - menu.offsetHeight - 8) + 'px';
+  setTimeout(() => addEventListener('click', closeRowMenu, { once: true }), 0);
+}
+async function togglePinChat(chat) { chat.pinned = !chat.pinned; await store(chat); renderSidebar(); }
+async function togglePinProject(project) {
+  project.pinned = !project.pinned;
+  await db.saveProject(project);
+  renderSidebar();
+  if (/^#project\//.test(location.hash)) route();
+}
+function chatRow(chat) {
+  const more = el('button', { className: 'more', type: 'button', textContent: '⋯', title: 'More', ariaLabel: `Options for ${chat.title}` });
+  more.onclick = e => { e.stopPropagation(); rowMenu(more, [[chat.pinned ? 'Unpin' : 'Pin', () => togglePinChat(chat)], ['Rename', () => rename(chat)], ['Delete', () => remove(chat), true]]); };
+  return el('li', { className: chat === current && !/^#(project|compare)/.test(location.hash) ? 'selected' : '' },
+    el('button', { className: 'title', title: chat.title, onclick: () => select(chat) }, el('span', { textContent: chat.title })), more);
+}
+function projectRow(project) {
+  const more = el('button', { className: 'more', type: 'button', textContent: '⋯', title: 'More', ariaLabel: `Options for ${project.name}` });
+  more.onclick = e => { e.stopPropagation(); rowMenu(more, [[project.pinned ? 'Unpin' : 'Pin', () => togglePinProject(project)]]); };
+  const icon = new DOMParser().parseFromString('<svg xmlns="http://www.w3.org/2000/svg" class="ico" viewBox="0 0 24 24"><path d="M8 4.5h8M6.5 8h11"/><rect x="4.5" y="11.5" width="15" height="8" rx="2"/></svg>', 'image/svg+xml').documentElement;
+  return el('li', { className: location.hash === `#project/${project.id}` ? 'selected' : '' },
+    el('button', { className: 'title', title: project.name, onclick: () => { document.body.classList.remove('menu-open'); location.hash = `project/${project.id}`; } }, icon, el('span', { textContent: project.name })), more);
+}
 function renderSidebar() {
   const q = $('search').value.trim().toLowerCase();
-  const shown = chats
+  const collapsed = settings.side || {};
+  const matches = chats
     .filter(c => !q || c.title.toLowerCase().includes(q) || c.messages.some(m => m.content.toLowerCase().includes(q)))
     .sort((a, b) => b.updated - a.updated);
-  $('chat-list').replaceChildren(...shown.map(chat => el('li', { className: chat === current ? 'selected' : '' },
-    el('button', { className: 'title', textContent: chat.title, onclick: () => select(chat) }),
-    el('button', { className: 'icon', textContent: '✎', title: 'Rename', ariaLabel: 'Rename chat', onclick: () => rename(chat) }),
-    el('button', { className: 'icon', textContent: '🗑', title: 'Delete', ariaLabel: 'Delete chat', onclick: () => remove(chat) }),
-  )));
+  const pinnedChats = matches.filter(c => c.pinned);
+  const pinnedProjects = projects.filter(p => p.pinned && (!q || p.name.toLowerCase().includes(q)));
+  const recents = matches.filter(c => !c.pinned);
+  $('pinned-sec').hidden = !pinnedChats.length && !pinnedProjects.length;
+  $('pinned-head').setAttribute('aria-expanded', String(!collapsed.pinned));
+  $('pinned-list').hidden = !!collapsed.pinned;
+  $('pinned-list').replaceChildren(...pinnedProjects.map(projectRow), ...pinnedChats.map(chatRow));
+  $('recents-head').setAttribute('aria-expanded', String(!collapsed.recents));
+  $('chat-list').hidden = !!collapsed.recents;
+  const limited = !q && !showAllRecents;
+  $('chat-list').replaceChildren(...(limited ? recents.slice(0, RECENT_LIMIT) : recents).map(chatRow));
+  $('view-all').hidden = !!collapsed.recents || !!q || recents.length <= RECENT_LIMIT;
+  $('view-all').textContent = showAllRecents ? 'Show less' : 'View all';
 }
 function select(chat) {
   if (active?.chat.temp && active.chat !== chat) active.controller.abort();
@@ -450,11 +492,11 @@ function fillBody(body, message) {
   }
   else if (message.images?.length) {
     body.replaceChildren(...message.images.map(i => el('img', { className: 'generated', src: i.data, alt: message.imagePrompt || 'Generated image' })),
-      el('p', { className: 'hint', textContent: message.content }));
+      el('p', { className: 'hint', textContent: message.content + (message.model ? ` · Made with ${message.model}` : '') }));
   }
   else {
     body.innerHTML = render(message.content) || (message.error || !isLive(message) ? '' :
-      `<p class="typing"><span class="wave"><i></i><i></i><i></i></span><span class="shimmer">${message.slow ? 'Still connecting…' : message.imagePrompt ? 'Creating your image' : message.status || 'Thinking'}</span></p>`);
+      `<p class="typing"><span class="wave"><i></i><i></i><i></i></span><span class="shimmer">${message.imagePrompt ? 'Creating your image' : message.status || 'Thinking'}</span></p>`);
     if (message.content && isLive(message)) {
       body.insertAdjacentHTML('beforeend', '<div class="live"><span class="wave"><i></i><i></i><i></i></span><span class="shimmer">Writing</span></div>');
     }
@@ -711,6 +753,9 @@ function imageTarget() {
     const [provider, model] = choice.split(SEP);
     return PROVIDERS[provider] && isConnected(provider) ? { provider, model } : null;
   }
+  // An image model picked in the chat menu is used for pictures too.
+  const picked = selectedModel();
+  if (picked && IMAGE_ORDER.includes(settings.provider) && isConnected(settings.provider) && isImageModel(picked)) return { provider: settings.provider, model: picked };
   for (const id of IMAGE_ORDER.filter(isConnected)) {
     const names = [...new Set([...(settings.customModels[id] || []), ...(settings.modelLists[id] || [])])].filter(isImageModel);
     return { provider: id, model: names.includes(IMAGE_DEFAULTS[id]) ? IMAGE_DEFAULTS[id] : names[0] || IMAGE_DEFAULTS[id] };
@@ -828,7 +873,6 @@ async function generate(chat, { search = false } = {}) {
     fillBody(body, reply);
     if (atBottom) s.scrollTop = s.scrollHeight;
   };
-  const slowTimer = setTimeout(() => { if (!reply.content) { reply.slow = true; paint(); } }, 10000);
   try {
     await store(chat);
     let nativeSearch = search && NATIVE_SEARCH.includes(providerId);
@@ -866,8 +910,7 @@ async function generate(chat, { search = false } = {}) {
   } catch (e) {
     reply.error = e.name === 'AbortError' ? 'Stopped.' : e.message;
   } finally {
-    clearTimeout(slowTimer);
-    delete reply.slow; delete reply.status;
+    delete reply.status;
     active = null;
     finishUsage(reply, system, history, chat);
     try { await store(chat); } catch { toast('Could not save. Your device storage may be full.'); }
@@ -1013,6 +1056,7 @@ function route() {
   $('compare-view').hidden = !compare;
   if (view) renderProjectsView(view[1]);
   if (compare) renderCompare();
+  renderSidebar();
   if (!match) { page.hidden = true; return; }
   const tab = TABS.includes(match[1]) ? match[1] : 'models';
   if (page.hidden) { fillSettings(); page.hidden = false; }
@@ -1318,6 +1362,7 @@ function projectPage(p) {
         row('Memory', p.memory.length ? `${p.memory.length} saved${p.useMemory === false ? ' (turned off)' : ''}` : 'Nothing saved', 'View', () => memoryDialog(p)),
         el('p', { className: 'hint', textContent: context ? `These add about ${fmtTokens(context)} tokens to every message in this project.` : 'Nothing is added to messages yet.' }),
         el('div', { className: 'row' },
+          el('button', { type: 'button', textContent: p.pinned ? 'Unpin' : 'Pin', onclick: () => togglePinProject(p) }),
           el('button', { type: 'button', textContent: 'Edit details', onclick: () => projectDetailsDialog(p) }),
           el('button', { type: 'button', className: 'danger', textContent: 'Delete project', onclick: () => deleteProject(p) })))));
 }
@@ -1491,6 +1536,19 @@ async function init() {
     ledger = []; await db.setKV('usage', ledger); renderUsage();
   };
   $('search').oninput = renderSidebar;
+  $('search-btn').onclick = () => {
+    const row = $('search-row');
+    row.hidden = !row.hidden;
+    if (row.hidden) { $('search').value = ''; renderSidebar(); } else $('search').focus();
+  };
+  $('search').onkeydown = e => { if (e.key === 'Escape') $('search-btn').click(); };
+  for (const [id, key] of [['pinned-head', 'pinned'], ['recents-head', 'recents']]) {
+    $(id).onclick = async () => { settings.side = { ...settings.side, [key]: !settings.side?.[key] }; await persist(); renderSidebar(); };
+  }
+  $('view-all').onclick = () => { showAllRecents = !showAllRecents; renderSidebar(); };
+  $('get-app').onclick = () => { document.body.classList.remove('menu-open'); location.hash = 'settings/download'; };
+  if (window.__TAURI__) $('get-app').hidden = true;
+  addEventListener('keydown', e => { if (e.key === 'Escape') closeRowMenu(); });
   $('menu').onclick = () => document.body.classList.toggle('menu-open');
   $('shade').onclick = () => document.body.classList.remove('menu-open');
   $('open-settings').onclick = openSettings;

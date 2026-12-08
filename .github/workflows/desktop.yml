@@ -10,13 +10,23 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest, ubuntu-22.04]
+        include:
+          - os: windows-latest
+            args: ''
+          - os: macos-latest
+            args: '--target aarch64-apple-darwin'
+          - os: macos-latest
+            args: '--target x86_64-apple-darwin'
+          - os: ubuntu-22.04
+            args: ''
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.os == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
       - name: Linux libraries
         if: matrix.os == 'ubuntu-22.04'
         run: |
@@ -26,12 +36,38 @@ jobs:
         run: node scripts/prepare-desktop.mjs
       - name: Make app icons
         run: npx --yes @tauri-apps/cli@2 icon icons/icon-512.png
+      - name: Read release notes
+        id: notes
+        shell: bash
+        run: |
+          { echo 'body<<NOTES_EOF'; cat RELEASE_NOTES.md; echo 'NOTES_EOF'; } >> "$GITHUB_OUTPUT"
+      - name: Turn on automatic updates (only when the signing key is set up)
+        shell: bash
+        env:
+          HAS_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+        run: |
+          if [ "$HAS_KEY" = "true" ] && [ -f src-tauri/updater.pub ]; then
+            PUB=$(tr -d '\r\n' < src-tauri/updater.pub)
+            cat > src-tauri/updater.conf.json <<JSON
+          {"bundle":{"createUpdaterArtifacts":true},"plugins":{"updater":{"pubkey":"$PUB","endpoints":["https://github.com/safdar1234k/khan-chat/releases/latest/download/latest.json"],"windows":{"installMode":"passive"}}}}
+          JSON
+            cat > src-tauri/capabilities/updater.json <<JSON
+          {"identifier":"updater","description":"Check for and install updates","windows":["main"],"permissions":["updater:default","process:allow-restart"]}
+          JSON
+            echo "UPDATER_ARGS=--features updater --config src-tauri/updater.conf.json" >> "$GITHUB_ENV"
+            echo "Automatic updates: ON"
+          else
+            echo "Automatic updates: OFF (no signing key yet)"
+          fi
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           tauriScript: npx --yes @tauri-apps/cli@2
           tagName: desktop-v__VERSION__
           releaseName: KHAN Chat desktop v__VERSION__
-          releaseBody: Installers for Windows, macOS and Linux.
+          releaseBody: ${{ steps.notes.outputs.body }}
           releaseDraft: false
+          args: ${{ matrix.args }} ${{ env.UPDATER_ARGS }}

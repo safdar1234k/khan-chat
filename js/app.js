@@ -1,6 +1,6 @@
-import * as db from './db.js?v=15';
-import { PROVIDERS, listModels, streamChat, supportsEffort, generateImage, isImageModel, IMAGE_ORDER, IMAGE_DEFAULTS, NATIVE_SEARCH, webSearch } from './providers.js?v=15';
-import { estimateTokens, fmtTokens, fmtCost, priceKey, priceFor, costOf, summarize, chartSVG } from './usage.js?v=15';
+import * as db from './db.js?v=16';
+import { PROVIDERS, listModels, streamChat, supportsEffort, generateImage, isImageModel, IMAGE_ORDER, IMAGE_DEFAULTS, NATIVE_SEARCH, webSearch } from './providers.js?v=16';
+import { estimateTokens, fmtTokens, fmtCost, priceKey, priceFor, costOf, summarize, chartSVG } from './usage.js?v=16';
 import { render } from './markdown.js';
 
 const $ = id => document.getElementById(id);
@@ -10,12 +10,13 @@ const el = (tag, props = {}, ...children) => {
   return node;
 };
 
-let settings = { provider: 'openrouter', models: {}, modelLists: {}, keys: {}, system: '', temperature: '', maxTokens: '', theme: 'auto', profile: null, customModels: {}, reasoningModels: {}, effort: 'medium', mode: 'manual', voice: '', speechLang: '', prices: {}, listPrices: {}, imageModel: 'auto', imagePrices: {}, searchKey: '' };
+let settings = { provider: 'openrouter', models: {}, modelLists: {}, keys: {}, system: '', temperature: '', maxTokens: '', theme: 'auto', profile: null, customModels: {}, reasoningModels: {}, effort: 'medium', mode: 'manual', voice: '', speechLang: '', prices: {}, listPrices: {}, imageModel: 'auto', imagePrices: {}, searchKey: '', updateMode: 'ask' };
 let chats = [];
 let current = null;   // null means an unsaved new chat
 let temporary = false;   // true while a temporary chat is open or about to start
 let ledger = [];      // one entry per finished reply, used by the Usage tab
 let projects = [];
+let newChatArtifact = false;   // the next new chat is an artifact-builder chat
 let newChatProject = null;   // project a not-yet-created chat will belong to
 let usageRange = '30d';
 let active = null;    // { chat, controller, done } while a reply is streaming
@@ -369,8 +370,9 @@ function openVoiceOptions() {
 
 /* ---------- temporary chat ---------- */
 function renderTemporary() {
+  $('input').placeholder = !current && newChatArtifact ? 'Describe what to build…' : 'Write to KHAN Chat…';
   const name = settings.profile?.name;
-  $('greeting').textContent = temporary ? 'Temporary chat' : name ? `Hello, ${name}` : 'Hello';
+  $('greeting').textContent = temporary ? 'Temporary chat' : !current && newChatArtifact ? 'What shall we build?' : name ? `Hello, ${name}` : 'Hello';
   $('temp-note').hidden = !temporary;
   $('temp-pill').hidden = !(temporary || current?.temp);
   $('temp-chat').setAttribute('aria-pressed', String(temporary));
@@ -421,7 +423,7 @@ async function togglePinProject(project) {
 function chatRow(chat) {
   const more = el('button', { className: 'more', type: 'button', textContent: '⋯', title: 'More', ariaLabel: `Options for ${chat.title}` });
   more.onclick = e => { e.stopPropagation(); rowMenu(more, [[chat.pinned ? 'Unpin' : 'Pin', () => togglePinChat(chat)], ['Rename', () => rename(chat)], ['Delete', () => remove(chat), true]]); };
-  return el('li', { className: chat === current && !/^#(project|compare)/.test(location.hash) ? 'selected' : '' },
+  return el('li', { className: chat === current && !/^#(project|compare|artifacts)/.test(location.hash) ? 'selected' : '' },
     el('button', { className: 'title', title: chat.title, onclick: () => select(chat) }, el('span', { textContent: chat.title })), more);
 }
 function projectRow(project) {
@@ -455,7 +457,7 @@ function select(chat) {
   if (active?.chat.temp && active.chat !== chat) active.controller.abort();
   stopVoice();
   leaveViews();
-  if (chat) { temporary = false; newChatProject = null; }
+  if (chat) { temporary = false; newChatProject = null; newChatArtifact = false; }
   current = chat;
   document.body.classList.remove('menu-open');
   renderSidebar(); renderMessages(); renderTemporary();
@@ -552,7 +554,7 @@ function renderArtifact() {
   const box = $('art-body');
   $('artifact').hidden = !artifact;
   if (!artifact) { box.replaceChildren(); return; }
-  $('art-title').textContent = /^svg$/i.test(artifact.lang) ? 'SVG preview' : 'Web page preview';
+  $('art-title').textContent = artifact.title || (/^svg$/i.test(artifact.lang) ? 'SVG preview' : 'Web page preview');
   $('art-view-preview').classList.toggle('chosen', artifact.view === 'preview');
   $('art-view-code').classList.toggle('chosen', artifact.view === 'code');
   if (artifact.view === 'code') { box.replaceChildren(el('pre', {}, el('code', { textContent: artifact.code }))); return; }
@@ -564,8 +566,8 @@ function renderArtifact() {
   frame.addEventListener('load', () => setTimeout(() => removeEventListener('message', onMessage), 3000));
   box.replaceChildren(frame);
 }
-function openArtifact(code, lang) {
-  artifact = { code, lang: lang || 'html', view: 'preview' };
+function openArtifact(code, lang, title, view = 'preview') {
+  artifact = { code, lang: lang || 'html', view, title };
   renderArtifact();
 }
 function closeArtifact() { artifact = null; $('artifact').classList.remove('full'); renderArtifact(); }
@@ -574,6 +576,56 @@ function downloadArtifact() {
   const url = URL.createObjectURL(new Blob([artifact.code], { type: svg ? 'image/svg+xml' : 'text/html' }));
   el('a', { href: url, download: svg ? 'image.svg' : 'page.html' }).click();
   setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+
+/* ---------- artifacts page and builder chat ---------- */
+const ARTIFACT_PROMPT = 'You are building an artifact: one self-contained web page that the user sees in a preview panel next to the chat. '
+  + 'When the user asks you to build or change something, reply with one short sentence, then ONE complete ```html code block holding the whole page '
+  + '(inline CSS and JavaScript only; no external files, fonts, images or network calls; it must work on a phone). For a drawing you may use one ```svg block instead. '
+  + 'When changing something, send the full updated file, not a patch. Keep any explanation after the code to two sentences.';
+// The first complete HTML or SVG code block in a reply, with a readable title.
+function firstArtifact(text) {
+  const m = /```(html?|svg)[^\n]*\n([\s\S]*?)```/i.exec(text || '');
+  if (!m) return null;
+  const code = m[2].replace(/\n$/, '');
+  const title = (/<title[^>]*>([^<]{1,80})<\/title>/i.exec(code) || /<h1[^>]*>([^<]{1,80})<\/h1>/i.exec(code) || [])[1]?.trim();
+  return { lang: m[1].toLowerCase().startsWith('h') ? 'html' : 'svg', code, title };
+}
+function allArtifacts() {
+  const out = [];
+  for (const chat of chats) chat.messages.forEach((m, index) => {
+    const made = m.role === 'assistant' && firstArtifact(m.content);
+    if (!made) return;
+    const ask = chat.messages[index - 1]?.role === 'user' ? chat.messages[index - 1].content : '';
+    out.push({ chat, index, ...made, name: made.title || ask.slice(0, 60) || chat.title });
+  });
+  return out.sort((a, b) => b.chat.updated - a.chat.updated || b.index - a.index);
+}
+function startArtifactChat() {
+  temporary = false; newChatProject = null; newChatArtifact = true;
+  select(null);
+  $('input').placeholder = 'Describe what to build…';
+  $('input').focus();
+}
+function renderArtifactsView() {
+  const list = allArtifacts();
+  const wrap = el('div', { className: 'pj-wrap' },
+    el('h1', { textContent: 'Artifacts' }),
+    el('p', { className: 'hint', textContent: 'Pages and drawings that KHAN Chat has built for you in any chat. Open one to see it running, or switch to its code.' }),
+    el('button', { type: 'button', className: 'primary', textContent: 'New artifact', onclick: startArtifactChat }));
+  const rows = el('div', { className: 'art-list' });
+  if (!list.length) rows.append(el('p', { className: 'hint', textContent: 'Nothing here yet. Press New artifact and describe what you want, or ask for a web page or SVG in any chat.' }));
+  for (const a of list) {
+    const when = new Date(a.chat.updated).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+    rows.append(el('div', { className: 'art-row' },
+      el('div', { className: 'info' }, el('b', { textContent: a.name }), el('span', { textContent: `${a.lang === 'svg' ? 'SVG' : 'Web page'} · ${a.chat.title} · ${when}` })),
+      el('div', { className: 'row' },
+        el('button', { type: 'button', textContent: 'Open', onclick: () => openArtifact(a.code, a.lang, a.name) }),
+        el('button', { type: 'button', textContent: 'Code', onclick: () => openArtifact(a.code, a.lang, a.name, 'code') }),
+        el('button', { type: 'button', textContent: 'Open chat', onclick: () => select(a.chat) }))));
+  }
+  wrap.append(rows);
+  $('artifacts-view').replaceChildren(wrap);
 }
 
 /* ---------- compare two models ---------- */
@@ -853,7 +905,7 @@ async function generate(chat, { search = false } = {}) {
   const model = selectedModel();
   const history = sendable(chat.messages);
   const project = chat.projectId && projectById(chat.projectId);
-  let system = [settings.system, project && projectContext(project)].filter(Boolean).join('\n\n');
+  let system = [settings.system, project && projectContext(project), chat.kind === 'artifact' && ARTIFACT_PROMPT].filter(Boolean).join('\n\n');
   const reply = { role: 'assistant', content: '', model, provider: providerId };
   chat.messages.push(reply);
   chat.updated = Date.now();
@@ -916,6 +968,7 @@ async function generate(chat, { search = false } = {}) {
     try { await store(chat); } catch { toast('Could not save. Your device storage may be full.'); }
     finish();
     renderSidebar(); renderMessages();
+    if (chat.kind === 'artifact' && !reply.error && current === chat) { const made = firstArtifact(reply.content); if (made) openArtifact(made.code, made.lang, made.title); }
   }
   return reply;
 }
@@ -946,8 +999,8 @@ async function send() {
     if (active) { toast('Wait for the current reply, or press Stop.'); return; }
   }
   if (!current) {
-    current = { id: newId(), title: (text || pending[0].name).slice(0, 48), messages: [], created: Date.now(), updated: Date.now(), ...(temporary && { temp: true }), ...(newChatProject && { projectId: newChatProject }) };
-    newChatProject = null;
+    current = { id: newId(), title: (text || pending[0].name).slice(0, 48), messages: [], created: Date.now(), updated: Date.now(), ...(temporary && { temp: true }), ...(newChatProject && { projectId: newChatProject }), ...(newChatArtifact && { kind: 'artifact' }) };
+    newChatProject = null; newChatArtifact = false;
     if (!temporary) chats.push(current);
   }
   current.messages.push(message);
@@ -978,7 +1031,7 @@ async function edit(index) {
 
 /* ---------- settings page ---------- */
 const THEMES = { auto: 'Match device', light: 'Light', dark: 'Dark', ocean: 'Ocean', forest: 'Forest', sunset: 'Sunset', purple: 'Purple' };
-const TABS = ['models', 'themes', 'personalization', 'usage', 'download'];
+const TABS = ['models', 'themes', 'personalization', 'usage', 'download', 'update'];
 
 function renderThemes() {
   $('themes').replaceChildren(...Object.entries(THEMES).map(([id, name]) => {
@@ -1051,9 +1104,12 @@ function route() {
   const page = $('settings-page');
   const view = hash.match(/^#projects$|^#project\/([\w-]+)$/);
   const compare = hash === '#compare';
-  document.body.classList.toggle('view-projects', !!view || compare);
+  const artifactsPage = hash === '#artifacts';
+  document.body.classList.toggle('view-projects', !!view || compare || artifactsPage);
   $('projects-view').hidden = !view;
   $('compare-view').hidden = !compare;
+  $('artifacts-view').hidden = !artifactsPage;
+  if (artifactsPage) renderArtifactsView();
   if (view) renderProjectsView(view[1]);
   if (compare) renderCompare();
   renderSidebar();
@@ -1064,6 +1120,7 @@ function route() {
   for (const panel of page.querySelectorAll('[data-panel]')) panel.hidden = panel.dataset.panel !== tab;
   if (tab === 'usage') renderUsage();
   if (tab === 'download') renderDownload();
+  if (tab === 'update') renderUpdate();
 }
 
 // ---------- Desktop download ----------
@@ -1103,14 +1160,18 @@ async function renderDownload() {
     let mine = null;
     for (const rx of OS_PICK[os] || []) { mine = assets.find(a => rx.test(a.name)); if (mine) break; }
     const note = document.createElement('p');
+    const dmgs = os === 'mac' ? assets.filter(a => /\.dmg$/i.test(a.name)) : [];
     if (mine) {
-      const a = document.createElement('a');
-      a.className = 'dl-btn'; a.href = mine.browser_download_url;
-      a.textContent = `Download for ${OS_NAMES[os]} (${assetSize(mine)})`;
-      main.append(a);
+      for (const asset of dmgs.length > 1 ? dmgs : [mine]) {
+        const a = document.createElement('a');
+        a.className = 'dl-btn'; a.href = asset.browser_download_url; a.style.marginRight = '8px';
+        const chip = dmgs.length > 1 ? (/aarch64|arm64/i.test(asset.name) ? ' (Apple Silicon)' : ' (Intel)') : '';
+        a.textContent = `Download for ${OS_NAMES[os]}${chip} (${assetSize(asset)})`;
+        main.append(a);
+      }
       note.className = 'hint';
       note.textContent = os === 'mac'
-        ? 'This Mac version is for Apple Silicon (M1 or later). It is not signed, so right-click the app and choose Open the first time.'
+        ? 'Not sure which Mac you have? Open the Apple menu and choose About This Mac: a chip named M1, M2 or similar is Apple Silicon, and "Intel" is Intel. The app is not signed, so right-click it and choose Open the first time.'
         : os === 'windows' ? 'It is not signed, so Windows may say "Windows protected your PC". Choose More info, then Run anyway.' : 'Make the AppImage runnable first: right-click it, open Properties, and allow running it as a program.';
     } else {
       note.className = 'hint';
@@ -1294,11 +1355,14 @@ function projectContext(project) {
   return parts.join('\n\n');
 }
 function leaveViews() {
-  if (!/^#(project|compare)/.test(location.hash)) return;
+  if (!/^#(project|compare|artifacts)/.test(location.hash)) return;
   history.replaceState(null, '', location.pathname + location.search);
   route();
 }
 function renderProjectPill() {
+  const builder = current?.kind === 'artifact' || (!current && newChatArtifact);
+  $('artifact-pill').hidden = !builder;
+  $('artifact-pill').onclick = () => { location.hash = 'artifacts'; };
   const id = current?.projectId || (!current && newChatProject);
   const project = id && projectById(id);
   const pill = $('project-pill');
@@ -1475,6 +1539,137 @@ function grow() {
   i.style.height = 'auto';
   i.style.height = Math.min(i.scrollHeight, 200) + 'px';
 }
+/* ---------- desktop updates ---------- */
+const IS_APP = !!window.__TAURI__;
+let pendingUpdate = null;     // the update object from the updater, when one is ready to install
+let updateInfo = null;        // { current, latest, releases, installer }
+const nativeFetch = (...args) => (window.__TAURI__?.http?.fetch || fetch)(...args);
+const versionParts = v => String(v || '').replace(/^\D+/, '').split('.').map(n => parseInt(n, 10) || 0);
+function newerThan(a, b) {
+  const x = versionParts(a), y = versionParts(b);
+  for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); }
+  return false;
+}
+async function loadReleases() {
+  const res = await nativeFetch('https://api.github.com/repos/safdar1234k/khan-chat/releases?per_page=6', { headers: { Accept: 'application/vnd.github+json' } });
+  if (!res.ok) throw new Error(`GitHub returned error ${res.status}.`);
+  return (await res.json()).filter(r => /^desktop-v/.test(r.tag_name) && !r.draft);
+}
+function installerFor(release) {
+  const os = detectOS();
+  if (os === 'mac' && (release.assets || []).filter(a => /\.dmg$/i.test(a.name)).length > 1) return release.html_url;   // two Mac versions: let the person choose
+  for (const rx of OS_PICK[os] || []) {
+    const hit = (release.assets || []).find(a => rx.test(a.name) && osOfAsset(a.name) === os);
+    if (hit) return hit.browser_download_url;
+  }
+  return release.html_url;
+}
+// Looks for a newer version. Returns { current, latest, available, releases }.
+async function lookForUpdate() {
+  let current = null;
+  try { current = await window.__TAURI__.app.getVersion(); } catch { /* shown as unknown */ }
+  const releases = await loadReleases();
+  const latest = releases[0];
+  const latestVersion = latest?.tag_name.replace(/^desktop-v/, '');
+  pendingUpdate = null;
+  let signed = false;
+  try {
+    const found = await window.__TAURI__.updater.check();
+    if (found) { pendingUpdate = found; signed = true; }
+  } catch { /* the updater is not available in this build; the manual route still works */ }
+  const available = signed || (current && latestVersion && newerThan(latestVersion, current));
+  updateInfo = { current, latest: latestVersion, available, signed, releases, installer: latest ? installerFor(latest) : null };
+  return updateInfo;
+}
+async function installUpdate(progress) {
+  if (!pendingUpdate) return false;
+  let total = 0, done = 0;
+  await pendingUpdate.downloadAndInstall(ev => {
+    if (ev.event === 'Started') total = ev.data?.contentLength || 0;
+    if (ev.event === 'Progress') { done += ev.data?.chunkLength || 0; progress?.(total ? Math.min(100, Math.round(done / total * 100)) : null); }
+    if (ev.event === 'Finished') progress?.(100);
+  });
+  return true;
+}
+const restartApp = () => window.__TAURI__.process.relaunch();
+function renderNotes(releases) {
+  const box = $('up-notes');
+  if (!releases?.length) { box.textContent = 'No release notes found yet.'; return; }
+  box.replaceChildren(...releases.map((r, i) => {
+    const d = el('details', {}, el('summary', { textContent: `${r.tag_name.replace(/^desktop-/, '')} · ${new Date(r.published_at || r.created_at).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}` }));
+    d.open = i === 0;
+    d.append(el('div', { innerHTML: render(r.body || 'No notes for this version.') }));
+    return d;
+  }));
+}
+function showUpdateResult(info) {
+  $('up-current').textContent = info.current ? 'v' + info.current : 'unknown';
+  $('up-install').hidden = !info.signed;
+  $('up-manual').hidden = !(info.available && info.installer);
+  if (info.installer) $('up-manual').href = info.installer;
+  $('up-status').textContent = info.available
+    ? `Version ${info.latest || ''} is available.${info.signed ? '' : ' Automatic install is not ready for this version, so download the installer and run it.'}`
+    : 'You have the latest version.';
+  renderNotes(info.releases);
+}
+async function renderUpdate() {
+  $('up-web').hidden = IS_APP; $('up-app').hidden = !IS_APP;
+  if (!IS_APP) return;
+  $('up-mode').value = settings.updateMode || 'ask';
+  $('up-status').textContent = 'Checking…';
+  try { showUpdateResult(await lookForUpdate()); }
+  catch (e) { $('up-status').textContent = `Could not check for updates. ${e.message}`; }
+}
+async function runInstall(setStatus) {
+  try {
+    await installUpdate(p => setStatus(p === null ? 'Downloading the update…' : `Downloading the update… ${p}%`));
+    setStatus('The update is installed. Restart to finish.');
+    return true;
+  } catch (e) { setStatus(`The update could not be installed. ${e.message || e}`); return false; }
+}
+function showBanner(text, { install } = {}) {
+  $('update-text').textContent = text;
+  $('update-now').hidden = !install;
+  $('update-banner').hidden = false;
+}
+// Runs once after the app opens.
+async function startupUpdateCheck() {
+  if (!IS_APP || settings.updateMode === 'off') return;
+  try {
+    const info = await lookForUpdate();
+    if (!info.available) return;
+    if (settings.updateMode === 'auto' && info.signed) {
+      showBanner(`Downloading version ${info.latest}…`);
+      const ok = await runInstall(t => { $('update-text').textContent = t; });
+      if (ok) { $('update-now').textContent = 'Restart now'; $('update-now').hidden = false; $('update-now').onclick = restartApp; }
+      return;
+    }
+    showBanner(`Version ${info.latest} is available.`, { install: info.signed });
+    if (!info.signed) { $('update-now').hidden = false; $('update-now').textContent = 'Download'; $('update-now').onclick = () => window.open(info.installer, '_blank', 'noopener'); }
+  } catch { /* offline or rate limited: stay quiet */ }
+}
+function wireUpdates() {
+  if (!IS_APP) return;
+  $('tab-update').hidden = false;
+  $('up-mode').onchange = async e => { settings.updateMode = e.target.value; await persist(); toast('Saved'); };
+  $('up-check').onclick = renderUpdate;
+  $('up-install').onclick = async () => {
+    $('up-install').disabled = true;
+    const ok = await runInstall(t => { $('up-status').textContent = t; });
+    $('up-install').disabled = false;
+    $('up-install').hidden = ok; $('up-restart').hidden = !ok;
+  };
+  $('up-restart').onclick = restartApp;
+  $('update-now').onclick = async () => {
+    $('update-now').hidden = true;
+    const ok = await runInstall(t => { $('update-text').textContent = t; });
+    if (ok) { $('update-now').textContent = 'Restart now'; $('update-now').hidden = false; $('update-now').onclick = restartApp; }
+  };
+  $('update-notes').onclick = () => { location.hash = 'settings/update'; };
+  $('update-later').onclick = () => { $('update-banner').hidden = true; };
+  setTimeout(startupUpdateCheck, 4000);
+}
+
 async function init() {
   settings = { ...settings, ...(await db.getKV('settings')) };
   chats = await db.allChats();
@@ -1522,11 +1717,12 @@ async function init() {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !matchMedia('(pointer: coarse)').matches) { e.preventDefault(); send(); }
   };
   $('stop').onclick = () => active?.controller.abort();
-  $('new-chat').onclick = () => { temporary = false; newChatProject = null; select(null); $('input').focus(); };
+  $('new-chat').onclick = () => { temporary = false; newChatProject = null; newChatArtifact = false; select(null); $('input').focus(); };
   $('temp-chat').onclick = toggleTemporary;
   $('intent-yes').onclick = () => intentAnswer?.(true);
   $('intent-no').onclick = () => intentAnswer?.(false);
   $('image-model').onchange = async e => { settings.imageModel = e.target.value; await persist(); };
+  $('artifacts-btn').onclick = () => { document.body.classList.remove('menu-open'); location.hash = 'artifacts'; };
   $('compare-btn').onclick = () => { document.body.classList.remove('menu-open'); location.hash = 'compare'; };
   $('projects-btn').onclick = () => { document.body.classList.remove('menu-open'); location.hash = 'projects'; };
   $('chat-usage').onclick = () => { location.hash = 'settings/usage'; };
@@ -1584,6 +1780,7 @@ async function init() {
   $('install').onclick = async () => { await installPrompt.prompt(); $('install').hidden = true; };
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
   if (window.__TAURI__) $('tab-download').hidden = true;
+  wireUpdates();
   if ('serviceWorker' in navigator && !window.__TAURI__) navigator.serviceWorker.register('./sw.js');
 }
 init().catch(e => toast(`The app could not start: ${e.message}`));

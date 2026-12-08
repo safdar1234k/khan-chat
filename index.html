@@ -9,7 +9,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/icon-192.png">
-  <link rel="stylesheet" href="styles.css?v=15">
+  <link rel="stylesheet" href="styles.css?v=16">
 </head>
 <body>
   <aside>
@@ -18,6 +18,7 @@
       <button id="search-btn" type="button"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg><span>Search</span></button>
       <div id="search-row" hidden><input id="search" type="search" placeholder="Search chats" aria-label="Search chats"></div>
       <button id="projects-btn" type="button"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4.5h8M6.5 8h11"/><rect x="4.5" y="11.5" width="15" height="8" rx="2"/></svg><span>Projects</span></button>
+      <button id="artifacts-btn" type="button"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="8.5" y="3.5" width="12" height="12" rx="2.5"/><path d="M5.5 8.5A2.500 2.500 0 0 0 3.500 11v7.500A2.500 2.500 0 0 0 6 21h7.500a2.500 2.500 0 0 0 2.500-2"/></svg><span>Artifacts</span></button>
       <button id="compare-btn" type="button"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h14l-3-3M20 16H6l3 3"/></svg><span>Compare models</span></button>
     </nav>
     <div class="side-scroll">
@@ -39,10 +40,12 @@
   </aside>
   <div id="shade"></div>
   <main>
+    <div id="update-banner" hidden><span id="update-text"></span><button type="button" id="update-now" class="primary">Update now</button><button type="button" id="update-notes">What is new</button><button type="button" id="update-later">Later</button></div>
     <header>
       <button id="menu" class="icon" aria-label="Menu">☰</button>
       <span class="spacer"></span>
       <button id="chat-usage" class="pill-btn" type="button" hidden></button>
+      <button id="artifact-pill" class="pill-btn" type="button" hidden>Artifact builder</button>
       <button id="project-pill" class="pill-btn" type="button" hidden></button>
       <span id="temp-pill" hidden>Temporary chat</span>
       <button id="temp-chat" class="icon-btn" type="button" aria-label="Temporary chat" aria-pressed="false" title="Temporary chat (not saved)"><svg viewBox="0 0 24 24" aria-hidden="true"><path stroke-dasharray="3 3" d="M21 12a9 9 0 1 1-3.200-6.900L21 3v5h-5"/><path d="M12 8v4l2.500 1.500"/></svg></button>
@@ -50,6 +53,7 @@
     </header>
     <section id="projects-view" hidden></section>
     <section id="compare-view" hidden></section>
+    <section id="artifacts-view" hidden></section>
     <div id="scroller">
       <div id="welcome">
         <h1 id="greeting">Hello</h1>
@@ -121,6 +125,7 @@
       <button type="button" data-tab="personalization">Personalization</button>
       <button type="button" data-tab="usage">Usage</button>
       <button type="button" data-tab="download" id="tab-download">Download</button>
+      <button type="button" data-tab="update" id="tab-update" hidden>Update</button>
     </nav>
     <div class="panels">
       <div class="panel" data-panel="models">
@@ -156,6 +161,27 @@
         <h3>All downloads</h3>
         <div id="dl-others"></div>
       </div>
+      <div class="panel" data-panel="update">
+        <h1>Update</h1>
+        <p id="up-web" class="hint" hidden>Updates here are for the desktop app. This website updates by itself every time you open it.</p>
+        <div id="up-app">
+          <p>Installed version: <b id="up-current">…</b></p>
+          <p id="up-status" class="hint" role="status"></p>
+          <div class="row">
+            <button type="button" id="up-check">Check for updates</button>
+            <button type="button" id="up-install" class="primary" hidden>Update now</button>
+            <button type="button" id="up-restart" class="primary" hidden>Restart to finish</button>
+            <a id="up-manual" class="dl-btn" hidden>Download installer</a>
+          </div>
+          <label>When a new version is out<select id="up-mode">
+            <option value="ask">Tell me and let me choose</option>
+            <option value="auto">Install it automatically</option>
+            <option value="off">Do not check by myself</option>
+          </select></label>
+          <h3>What is new</h3>
+          <div id="up-notes"></div>
+        </div>
+      </div>
       <div class="panel" data-panel="themes">
         <h1>Themes</h1>
         <div id="themes"></div>
@@ -185,6 +211,6 @@
     </form>
   </dialog>
   <div id="toast" role="status" hidden></div>
-  <script type="module" src="js/app.js?v=15"></script>
+  <script type="module" src="js/app.js?v=16"></script>
 </body>
 </html>

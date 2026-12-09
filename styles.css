@@ -332,3 +332,6 @@ aside { gap:2px; padding:10px 8px; }
 #up-app .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin:10px 0; }
 .label.check, label.check { display:flex !important; flex-direction:row; gap:8px; align-items:flex-start; font-size:14px; }
 label.check input { flex:none; width:auto; margin:3px 0 0; }
+
+article.tool .body { font:12.5px/1.45 ui-monospace,Menlo,Consolas,monospace; max-height:160px; overflow:auto; opacity:.85; }
+article.tool .who { font-size:12px; opacity:.7; }

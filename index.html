@@ -9,7 +9,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/icon-192.png">
-  <link rel="stylesheet" href="styles.css?v=17">
+  <link rel="stylesheet" href="styles.css?v=18">
 </head>
 <body>
   <aside>
@@ -199,6 +199,13 @@
       <div class="panel" data-panel="personalization">
         <h1>Personalization</h1>
         <label>How should the assistant answer you?<textarea id="system" rows="6" placeholder="Example: Answer in simple words. Keep replies short."></textarea></label>
+        <h3>Files and commands</h3>
+        <p class="hint" id="tools-note">Lets the assistant read and write files and run commands, only inside one folder you choose. Available in the desktop app.</p>
+        <div id="tools-box">
+          <label class="check"><input type="checkbox" id="tools-on"> Let the assistant use files and commands</label>
+          <label>Workspace folder<input id="tools-folder" placeholder="Example: C:\Users\you\projects\my-app" autocomplete="off" spellcheck="false"></label>
+          <label>Permission<select id="tools-mode"><option value="manual">Manual: ask before every action</option><option value="auto">Auto: run without asking (risky commands still ask)</option></select></label>
+        </div>
         <h3>Your profile</h3>
         <div class="row center"><span id="settings-avatar" class="avatar"></span><span id="settings-name"></span><button type="button" id="edit-profile">Change</button></div>
         <h3>Your chats</h3>
@@ -221,6 +228,6 @@
     </form>
   </dialog>
   <div id="toast" role="status" hidden></div>
-  <script type="module" src="js/app.js?v=17"></script>
+  <script type="module" src="js/app.js?v=18"></script>
 </body>
 </html>

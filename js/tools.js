@@ -1,0 +1,61 @@
+// File and command tools for the desktop app. The assistant asks for a tool by writing a
+// fenced block; this module finds the blocks and runs them through the app's Rust commands.
+export const TOOL_NAMES = { list_files: 'List files', read_file: 'Read file', write_file: 'Write file', run_command: 'Run command' };
+export const MAX_STEPS = 8;
+
+export const toolsAvailable = () => !!window.__TAURI__?.core?.invoke;
+
+export const TOOL_PROMPT = `You can work with files and commands inside the user's workspace folder. To use a tool, write one fenced block, exactly like this, and then stop and wait for the result:
+\`\`\`khan-tool
+{"tool":"read_file","path":"notes.txt"}
+\`\`\`
+Tools:
+- list_files: {"tool":"list_files","path":"."}  (path is relative to the workspace)
+- read_file: {"tool":"read_file","path":"src/app.js"}
+- write_file: {"tool":"write_file","path":"src/app.js","content":"the whole new file"}
+- run_command: {"tool":"run_command","command":"npm test"}  (runs in the workspace folder, stops after 60 seconds)
+Use one tool block per reply. Paths must stay inside the workspace. When you have what you need, answer normally without a block.`;
+
+const BLOCK = /```khan-tool\s*\n([\s\S]*?)```/g;
+
+/** Returns the tool calls found in a reply (only the first, one per reply). */
+export function findCalls(text) {
+  const calls = [];
+  for (const m of String(text || '').matchAll(BLOCK)) {
+    try {
+      const call = JSON.parse(m[1]);
+      if (call && TOOL_NAMES[call.tool]) calls.push(call);
+      else calls.push({ tool: 'invalid', error: 'Unknown tool.' });
+    } catch { calls.push({ tool: 'invalid', error: 'The tool block was not valid JSON.' }); }
+  }
+  return calls.slice(0, 1);
+}
+
+const RISKY = [
+  /\brm\s+(-[a-z]*r[a-z]*f|-[a-z]*f[a-z]*r|--recursive|-r)\b/i,
+  /\brmdir\b.*\/s/i, /\bdel\b.*\/[sq]/i, /\brd\b.*\/s/i, /\bformat\b\s+[a-z]:/i,
+  /\bmkfs\b/i, /\bdd\s+if=/i, /\bshutdown\b|\breboot\b|\bpoweroff\b/i,
+  /(curl|wget|iwr|invoke-webrequest)[^|]*\|\s*(sh|bash|zsh|iex|powershell)/i,
+  /\bsudo\b/i, /\bchmod\s+-R\b/i, /:\(\)\s*\{/, /\bgit\s+(push|reset\s+--hard|clean\s+-[a-z]*f)/i,
+];
+export const isRisky = call => call.tool === 'run_command' && RISKY.some(r => r.test(call.command || ''));
+
+export const describe = call => ({
+  list_files: `List the files in “${call.path || '.'}”`,
+  read_file: `Read “${call.path}”`,
+  write_file: `Write “${call.path}” (${String(call.content ?? '').length} characters)`,
+  run_command: `Run: ${call.command}`,
+}[call.tool] || 'Unknown tool');
+
+export async function runTool(root, call) {
+  if (!toolsAvailable()) throw new Error('Tools only work in the desktop app.');
+  if (!root) throw new Error('No workspace folder is set. Choose one in Settings → Personalization.');
+  const invoke = window.__TAURI__.core.invoke;
+  switch (call.tool) {
+    case 'list_files': return invoke('ws_list', { root, path: call.path || '.' });
+    case 'read_file': return invoke('ws_read', { root, path: call.path || '' });
+    case 'write_file': return invoke('ws_write', { root, path: call.path || '', content: String(call.content ?? '') });
+    case 'run_command': return invoke('ws_run', { root, command: String(call.command || '') });
+    default: throw new Error(call.error || 'Unknown tool.');
+  }
+}

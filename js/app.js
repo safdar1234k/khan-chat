@@ -1,6 +1,7 @@
-import * as db from './db.js?v=17';
-import { PROVIDERS, listModels, streamChat, supportsEffort, generateImage, isImageModel, IMAGE_ORDER, IMAGE_DEFAULTS, NATIVE_SEARCH, webSearch, isChatListed, byNewest } from './providers.js?v=17';
-import { estimateTokens, fmtTokens, fmtCost, priceKey, priceFor, costOf, summarize, chartSVG } from './usage.js?v=17';
+import { TOOL_PROMPT, TOOL_NAMES, MAX_STEPS, toolsAvailable, findCalls, isRisky, describe, runTool } from './tools.js';
+import * as db from './db.js?v=18';
+import { PROVIDERS, listModels, streamChat, supportsEffort, generateImage, isImageModel, IMAGE_ORDER, IMAGE_DEFAULTS, NATIVE_SEARCH, webSearch, isChatListed, byNewest } from './providers.js?v=18';
+import { estimateTokens, fmtTokens, fmtCost, priceKey, priceFor, costOf, summarize, chartSVG } from './usage.js?v=18';
 import { render } from './markdown.js';
 
 const $ = id => document.getElementById(id);
@@ -10,7 +11,7 @@ const el = (tag, props = {}, ...children) => {
   return node;
 };
 
-let settings = { provider: 'openrouter', models: {}, modelLists: {}, keys: {}, system: '', temperature: '', maxTokens: '', theme: 'auto', profile: null, customModels: {}, reasoningModels: {}, effort: 'medium', mode: 'manual', voice: '', speechLang: '', prices: {}, listPrices: {}, imageModel: 'auto', imagePrices: {}, searchKey: '', updateMode: 'ask' };
+let settings = { provider: 'openrouter', models: {}, modelLists: {}, keys: {}, system: '', temperature: '', maxTokens: '', theme: 'auto', profile: null, customModels: {}, reasoningModels: {}, effort: 'medium', mode: 'manual', voice: '', speechLang: '', prices: {}, listPrices: {}, imageModel: 'auto', imagePrices: {}, searchKey: '', updateMode: 'ask', toolsOn: false, toolsFolder: '', toolsMode: 'manual' };
 let chats = [];
 let current = null;   // null means an unsaved new chat
 let temporary = false;   // true while a temporary chat is open or about to start
@@ -529,7 +530,7 @@ function messageNode(message, index) {
   const actions = el('div', { className: 'actions' },
     el('button', { textContent: 'Copy', onclick: () => copy(message.content) }));
   if (!active) {
-    if (message.role === 'user') actions.append(el('button', { textContent: 'Edit', onclick: () => edit(index) }));
+    if (message.role === 'user' && !message.toolResult) actions.append(el('button', { textContent: 'Edit', onclick: () => edit(index) }));
     else actions.append(el('button', { textContent: message.content ? 'Regenerate' : 'Retry', onclick: () => regenerate(index) }));
   }
   if (current?.projectId && message.content && projectById(current.projectId)) {
@@ -537,8 +538,8 @@ function messageNode(message, index) {
   }
   if (message.images?.length) actions.append(el('button', { textContent: 'Download', onclick: () => downloadImage(message) }));
   if (message.usage) actions.append(el('span', { className: 'meta', textContent: usageLine(message), title: 'Tokens used by this reply' }));
-  const node = el('article', { className: message.role },
-    who(message), body);
+  const node = el('article', { className: message.toolResult ? 'user tool' : message.role },
+    message.toolResult ? el('div', { className: 'who' }, 'Tool result') : who(message), body);
   const src = message.role === 'assistant' && sourcesNode(message);
   if (src) node.append(src);
   if (message.error) node.append(el('div', { className: 'error', textContent: message.content ? message.error : `${message.error} This message will not be sent again unless you press Retry.` }));
@@ -917,7 +918,7 @@ async function generate(chat, { search = false } = {}) {
   const model = selectedModel();
   const history = sendable(chat.messages);
   const project = chat.projectId && projectById(chat.projectId);
-  let system = [settings.system, project && projectContext(project), chat.kind === 'artifact' && ARTIFACT_PROMPT].filter(Boolean).join('\n\n');
+  let system = [settings.system, project && projectContext(project), chat.kind === 'artifact' && ARTIFACT_PROMPT, toolsOn() && TOOL_PROMPT].filter(Boolean).join('\n\n');
   const reply = { role: 'assistant', content: '', model, provider: providerId };
   chat.messages.push(reply);
   chat.updated = Date.now();
@@ -982,7 +983,31 @@ async function generate(chat, { search = false } = {}) {
     renderSidebar(); renderMessages();
     if (chat.kind === 'artifact' && !reply.error && current === chat) { const made = firstArtifact(reply.content); if (made) openArtifact(made.code, made.lang, made.title); }
   }
+  if (!reply.error && current === chat && toolsOn()) await toolStep(chat, reply);
   return reply;
+}
+const toolsOn = () => settings.toolsOn && toolsAvailable() && !!settings.toolsFolder;
+async function toolStep(chat, reply) {
+  const [call] = findCalls(reply.content);
+  if (!call) return;
+  chat._steps = (chat._steps || 0) + 1;
+  let result;
+  if (chat._steps > MAX_STEPS) result = `Stopped: more than ${MAX_STEPS} tool steps in a row. Tell the user what you did so far.`;
+  else if (call.tool === 'invalid') result = `Error: ${call.error}`;
+  else {
+    const ask = settings.toolsMode !== 'auto' || isRisky(call);
+    let allowed = true;
+    if (ask) allowed = await askBar(`${isRisky(call) ? 'Careful: ' : ''}Allow this? ${describe(call).slice(0, 140)}`, 'Allow', 'Deny');
+    if (!allowed) result = 'The user denied this action.';
+    else {
+      try { result = await runTool(settings.toolsFolder, call); }
+      catch (e) { result = `Error: ${e?.message || e}`; }
+    }
+  }
+  if (current !== chat) return;
+  chat.messages.push({ role: 'user', toolResult: true, content: `Result of ${TOOL_NAMES[call.tool] || 'tool'}:\n${result}` });
+  await store(chat);
+  await generate(chat);
 }
 async function send() {
   const raw = $('input').value.trim();
@@ -1015,6 +1040,7 @@ async function send() {
     newChatProject = null; newChatArtifact = false;
     if (!temporary) chats.push(current);
   }
+  current._steps = 0;
   current.messages.push(message);
   pending = [];
   renderAttachments();
@@ -1105,6 +1131,9 @@ function fillSettings() {
   renderImageSetting();
   $('system').value = settings.system;
   $('search-key').value = settings.searchKey || '';
+  $('tools-on').checked = !!settings.toolsOn; $('tools-folder').value = settings.toolsFolder || ''; $('tools-mode').value = settings.toolsMode || 'manual';
+  for (const id of ['tools-on', 'tools-folder', 'tools-mode']) $(id).disabled = !toolsAvailable();
+  $('tools-note').textContent = toolsAvailable() ? 'The assistant can read and write files and run commands, only inside the folder you choose. In Manual it asks before every action.' : 'Only available in the desktop app. Download it from Settings → Download.';
   $('temperature').value = settings.temperature;
   $('max-tokens').value = settings.maxTokens;
   renderThemes();
@@ -1820,6 +1849,9 @@ async function init() {
   $('install').onclick = async () => { await installPrompt.prompt(); $('install').hidden = true; };
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
   if (window.__TAURI__) $('tab-download').hidden = true;
+  $('tools-on').onchange = async e => { settings.toolsOn = e.target.checked; await persist(); };
+  $('tools-folder').onchange = async e => { settings.toolsFolder = e.target.value.trim(); await persist(); toast('Saved'); };
+  $('tools-mode').onchange = async e => { settings.toolsMode = e.target.value; await persist(); };
   wireUpdates();
   if ('serviceWorker' in navigator && !window.__TAURI__) navigator.serviceWorker.register('./sw.js');
 }

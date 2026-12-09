@@ -13,21 +13,32 @@ export const PROVIDERS = {
   custom:     { name: 'Custom / local (OpenAI-compatible)', type: 'openai', base: 'http://localhost:11434/v1', keyOptional: true },
 };
 
-async function request(url, options) {
-  let res;
-  try {
-    res = await (window.__TAURI__?.http?.fetch || fetch)(url, options);
-  } catch (e) {
-    if (e.name === 'AbortError') throw e;
-    throw new Error('Could not reach the provider. Check your internet connection. The provider may also be blocking direct browser calls (CORS); try OpenRouter, or set a proxy address in Settings.');
-  }
-  if (!res.ok) {
+const sleep = (ms, signal) => new Promise((ok, fail) => {
+  const t = setTimeout(ok, ms);
+  signal?.addEventListener('abort', () => { clearTimeout(t); fail(new DOMException('Stopped', 'AbortError')); }, { once: true });
+});
+// onRetry(text) is told when a busy provider (503 or 529) makes the call wait and try again.
+async function request(url, options, onRetry) {
+  for (let attempt = 0; ; attempt++) {
+    let res;
+    try {
+      res = await (window.__TAURI__?.http?.fetch || fetch)(url, options);
+    } catch (e) {
+      if (e.name === 'AbortError') throw e;
+      throw new Error('Could not reach the provider. Check your internet connection. The provider may also be blocking direct browser calls (CORS); try OpenRouter, or set a proxy address in Settings.');
+    }
+    if (res.ok) return res;
+    if ((res.status === 503 || res.status === 529) && onRetry && attempt < 2) {
+      onRetry(`The model is busy, trying again (${attempt + 1} of 2)`);
+      await sleep(3000 * (attempt + 1), options?.signal);
+      continue;
+    }
     const text = await res.text().catch(() => '');
     let detail = text;
     try { const j = JSON.parse(text); detail = j.error?.message || j.message || text; } catch {}
-    throw new Error(`Error ${res.status}: ${String(detail).slice(0, 400) || res.statusText}`);
+    const busy = res.status === 503 || res.status === 529 ? ' The provider is overloaded. Try again in a minute, or pick another model.' : '';
+    throw new Error(`Error ${res.status}: ${String(detail).slice(0, 400) || res.statusText}${busy}`);
   }
-  return res;
 }
 
 // Parses a Server-Sent Events response into JSON objects.
@@ -120,7 +131,7 @@ async function* responsesStream({ headers, base, model, messages, system, maxTok
   if (system) body.instructions = system;
   if (maxTokens) body.max_output_tokens = Number(maxTokens);
   if (effort) body.reasoning = { effort };
-  const res = await request(`${base}/responses`, { method: 'POST', headers, body: JSON.stringify(body), signal });
+  const res = await request(`${base}/responses`, { method: 'POST', headers, body: JSON.stringify(body), signal }, onStatus);
   for await (const j of sse(res)) {
     if (j.type === 'error' || j.type === 'response.failed') throw new Error(j.message || j.error?.message || j.response?.error?.message || 'The provider reported an error.');
     if (j.type === 'response.output_text.delta' && j.delta) yield j.delta;
@@ -128,7 +139,7 @@ async function* responsesStream({ headers, base, model, messages, system, maxTok
     else if (j.type === 'response.output_text.annotation.added' && j.annotation?.url) onSource?.({ url: j.annotation.url, title: j.annotation.title, cited: true });
     else if (j.type === 'response.completed') {
       const u = j.response?.usage;
-      if (u) onUsage?.({ input: u.input_tokens, output: u.output_tokens });
+      if (u) onUsage?.({ input: u.input_tokens, output: u.output_tokens, thinking: u.output_tokens_details?.reasoning_tokens });
     }
   }
 }
@@ -163,9 +174,9 @@ const adapters = {
       if (effort && provider === 'openrouter') body.reasoning = { effort };
       else if (effort) body.reasoning_effort = effort;
       if (includeUsage) body.stream_options = { include_usage: true };
-      const res = await request(`${base}/chat/completions`, { method: 'POST', headers: this.headers(key), body: JSON.stringify(body), signal });
+      const res = await request(`${base}/chat/completions`, { method: 'POST', headers: this.headers(key), body: JSON.stringify(body), signal }, onStatus);
       for await (const j of sse(res)) {
-        if (j.usage) onUsage?.({ input: j.usage.prompt_tokens, output: j.usage.completion_tokens });
+        if (j.usage) onUsage?.({ input: j.usage.prompt_tokens, output: j.usage.completion_tokens, thinking: j.usage.completion_tokens_details?.reasoning_tokens });
         const text = j.choices?.[0]?.delta?.content;
         if (text) yield text;
       }
@@ -187,7 +198,7 @@ const adapters = {
       if (search) body.tools = [{ type: 'web_search_20250305', name: 'web_search', max_uses: 5 }];
       if (system) body.system = system;
       if (hasTemp(temperature)) body.temperature = Math.min(Number(temperature), 1);
-      const res = await request(`${base}/messages`, { method: 'POST', headers: this.headers(key), body: JSON.stringify(body), signal });
+      const res = await request(`${base}/messages`, { method: 'POST', headers: this.headers(key), body: JSON.stringify(body), signal }, onStatus);
       for await (const j of sse(res)) {
         if (j.type === 'message_start' && j.message?.usage) {
           const u = j.message.usage;
@@ -226,10 +237,10 @@ const adapters = {
           : { thinkingLevel: effort };
       }
       body.generationConfig = config;
-      const res = await request(`${base}/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`, { method: 'POST', headers: this.headers(key), body: JSON.stringify(body), signal });
+      const res = await request(`${base}/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`, { method: 'POST', headers: this.headers(key), body: JSON.stringify(body), signal }, onStatus);
       for await (const j of sse(res)) {
         const u = j.usageMetadata;
-        if (u) onUsage?.({ input: u.promptTokenCount, output: (u.candidatesTokenCount || 0) + (u.thoughtsTokenCount || 0) });
+        if (u) onUsage?.({ input: u.promptTokenCount, output: (u.candidatesTokenCount || 0) + (u.thoughtsTokenCount || 0), thinking: u.thoughtsTokenCount });
         const grounding = j.candidates?.[0]?.groundingMetadata;
         if (grounding?.webSearchQueries?.length) onStatus?.('Searching the web');
         for (const c of grounding?.groundingChunks || []) if (c.web?.uri) onSource?.({ url: c.web.uri, title: c.web.title, cited: true });
@@ -337,4 +348,16 @@ export async function webSearch(key, query, signal) {
   if (!res.ok) throw new Error(`The search service returned error ${res.status}.`);
   const j = await res.json();
   return (j.results || []).filter(r => /^https?:\/\//.test(r.url)).map(r => ({ title: r.title || r.url, url: r.url, content: String(r.content || '').slice(0, 700) }));
+}
+
+/* ---------- model list helpers ---------- */
+// Speech, embedding, moderation and similar models cannot chat. Image models stay: they are used for pictures.
+const NOT_CHAT = /(tts|text-to-speech|embed|moderation|whisper|transcribe|speech|realtime|audio|aqa|rerank|veo|lyria|sora)/i;
+export const isChatListed = id => !NOT_CHAT.test(id) || /image|imagen/i.test(id);
+// Newer versions first: compares the numbers in two model names (gemini-3 before gemini-2.5).
+const versionOf = id => (id.match(/\d+(?:\.\d+)?/g) || []).map(Number);
+export function byNewest(a, b) {
+  const x = versionOf(a), y = versionOf(b);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) { if ((x[i] ?? -1) !== (y[i] ?? -1)) return (y[i] ?? -1) - (x[i] ?? -1); }
+  return 0;
 }

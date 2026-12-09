@@ -9,7 +9,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/icon-192.png">
-  <link rel="stylesheet" href="styles.css?v=16">
+  <link rel="stylesheet" href="styles.css?v=17">
 </head>
 <body>
   <aside>
@@ -57,7 +57,7 @@
     <div id="scroller">
       <div id="welcome">
         <h1 id="greeting">Hello</h1>
-        <p id="temp-note" hidden>Nothing is saved while this mode is on. Press the icon again to turn it off and keep the chat.</p>
+        <p id="temp-note" hidden>Nothing is saved while this mode is on. Press the icon again, or leave this chat, to keep it.</p>
         <p>Pick a starting point, or type your own message below.</p>
         <div class="starters">
           <button type="button" data-prompt="Explain this in simple words: ">💡 <b>Explain</b><span>a topic simply</span></button>
@@ -126,6 +126,7 @@
       <button type="button" data-tab="usage">Usage</button>
       <button type="button" data-tab="download" id="tab-download">Download</button>
       <button type="button" data-tab="update" id="tab-update" hidden>Update</button>
+      <button type="button" data-tab="feedback">Feedback</button>
     </nav>
     <div class="panels">
       <div class="panel" data-panel="models">
@@ -182,6 +183,15 @@
           <div id="up-notes"></div>
         </div>
       </div>
+      <div class="panel" data-panel="feedback">
+        <h1>Feedback</h1>
+        <p class="hint">Tell us about a problem, an idea or a question. Pressing Send opens GitHub with your message already filled in, and you finish it there. You need a free GitHub account. Feedback on GitHub is public, so never include API keys or private information.</p>
+        <label>What is it about<select id="fb-type"><option value="Problem">A problem</option><option value="Idea">An idea</option><option value="Question">A question</option></select></label>
+        <label>Short title<input id="fb-title" maxlength="100" placeholder="For example: Image does not download"></label>
+        <label>Details<textarea id="fb-body" rows="6" maxlength="4000" placeholder="What happened, and what did you expect?"></textarea></label>
+        <label class="check"><input id="fb-tech" type="checkbox" checked> Include technical details (app version, browser and system). Your chats and keys are never included.</label>
+        <div class="row"><button type="button" id="fb-send" class="primary">Send feedback</button></div>
+      </div>
       <div class="panel" data-panel="themes">
         <h1>Themes</h1>
         <div id="themes"></div>
@@ -211,6 +221,6 @@
     </form>
   </dialog>
   <div id="toast" role="status" hidden></div>
-  <script type="module" src="js/app.js?v=16"></script>
+  <script type="module" src="js/app.js?v=17"></script>
 </body>
 </html>

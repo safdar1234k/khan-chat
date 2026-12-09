@@ -1,6 +1,6 @@
-import * as db from './db.js?v=16';
-import { PROVIDERS, listModels, streamChat, supportsEffort, generateImage, isImageModel, IMAGE_ORDER, IMAGE_DEFAULTS, NATIVE_SEARCH, webSearch } from './providers.js?v=16';
-import { estimateTokens, fmtTokens, fmtCost, priceKey, priceFor, costOf, summarize, chartSVG } from './usage.js?v=16';
+import * as db from './db.js?v=17';
+import { PROVIDERS, listModels, streamChat, supportsEffort, generateImage, isImageModel, IMAGE_ORDER, IMAGE_DEFAULTS, NATIVE_SEARCH, webSearch, isChatListed, byNewest } from './providers.js?v=17';
+import { estimateTokens, fmtTokens, fmtCost, priceKey, priceFor, costOf, summarize, chartSVG } from './usage.js?v=17';
 import { render } from './markdown.js';
 
 const $ = id => document.getElementById(id);
@@ -89,9 +89,12 @@ function openMenu() {
 function renderOptions(note) {
   const id = subProvider;
   if (!id) return;
-  const all = [...new Set([...(settings.customModels[id] || []), ...(settings.modelLists[id] || [])])];
+  const custom = settings.customModels[id] || [];
+  const all = [...new Set([...custom, ...(settings.modelLists[id] || []).filter(isChatListed)])];
   const q = $('model-search').value.trim().toLowerCase();
-  const shown = all.filter(m => m.toLowerCase().includes(q));
+  // Image models first, newest first; the rest keep the provider's order.
+  const imageFirst = [...all.filter(isImageModel).sort(byNewest), ...all.filter(m => !isImageModel(m))];
+  const shown = imageFirst.filter(m => m.toLowerCase().includes(q));
   const items = shown.map(model => el('button', {
     type: 'button', textContent: model,
     className: id === settings.provider && model === settings.models[id] ? 'chosen' : '',
@@ -391,6 +394,7 @@ async function toggleTemporary() {
     renderSidebar(); renderTemporary();
   } else {
     stopVoice();
+    await keepTempChat(null);
     temporary = true;
     newChatProject = null;
     current = null;   // a new, unsaved chat starts
@@ -453,8 +457,16 @@ function renderSidebar() {
   $('view-all').hidden = !!collapsed.recents || !!q || recents.length <= RECENT_LIMIT;
   $('view-all').textContent = showAllRecents ? 'Show less' : 'View all';
 }
+// A temporary chat that is left by opening another chat or starting a new one is kept as an ordinary chat.
+async function keepTempChat(next) {
+  const left = current;
+  if (!left?.temp || left === next || !left.messages.length) return;
+  delete left.temp;
+  chats.push(left);
+  try { await db.saveChat(left); toast('Temporary chat saved'); } catch { toast('Could not save. Your device storage may be full.'); }
+}
 function select(chat) {
-  if (active?.chat.temp && active.chat !== chat) active.controller.abort();
+  keepTempChat(chat);
   stopVoice();
   leaveViews();
   if (chat) { temporary = false; newChatProject = null; newChatArtifact = false; }
@@ -634,7 +646,7 @@ let cmp = { running: null, prompt: '', sides: [null, null] };   // sides: { prov
 function compareChoices() {
   const out = [];
   for (const id of Object.keys(PROVIDERS).filter(isConnected)) {
-    const models = [...new Set([...(settings.customModels[id] || []), ...(settings.modelLists[id] || [])])];
+    const models = [...new Set([...(settings.customModels[id] || []), ...(settings.modelLists[id] || []).filter(m => isChatListed(m) && !isImageModel(m))])];
     if (models.length) out.push({ id, models });
   }
   return out;
@@ -897,7 +909,7 @@ function finishUsage(reply, system, history, chat) {
   let input = reported?.input, output = reported?.output, estimated = false;
   if (!input) { input = Math.ceil((system.length + textLength(history)) / 4); estimated = true; }
   if (!output) { output = estimateTokens(reply.content); estimated = true; }
-  reply.usage = { input, output, ...(estimated && { estimated: true }) };
+  reply.usage = { input, output, ...(reported?.thinking > 0 && { thinking: reported.thinking }), ...(estimated && { estimated: true }) };
   if (!chat.temp) logUsage({ t: Date.now(), p: reply.provider, m: reply.model, i: input, o: output, ...(estimated && { e: 1 }) });
 }
 async function generate(chat, { search = false } = {}) {
@@ -1031,7 +1043,7 @@ async function edit(index) {
 
 /* ---------- settings page ---------- */
 const THEMES = { auto: 'Match device', light: 'Light', dark: 'Dark', ocean: 'Ocean', forest: 'Forest', sunset: 'Sunset', purple: 'Purple' };
-const TABS = ['models', 'themes', 'personalization', 'usage', 'download', 'update'];
+const TABS = ['models', 'themes', 'personalization', 'usage', 'download', 'update', 'feedback'];
 
 function renderThemes() {
   $('themes').replaceChildren(...Object.entries(THEMES).map(([id, name]) => {
@@ -1259,7 +1271,7 @@ function usageLine(message) {
   const u = message.usage;
   const price = priceFor(settings, message.provider, message.model);
   const approx = u.estimated ? '~' : '';
-  return `${approx}${fmtTokens(u.input)} in · ${approx}${fmtTokens(u.output)} out${price ? ` · ${approx}${fmtCost(costOf(u, price))}` : ''}`;
+  return `${approx}${fmtTokens(u.input)} in · ${approx}${fmtTokens(u.output)} out${u.thinking ? ` (incl. ${fmtTokens(u.thinking)} thinking)` : ''}${price ? ` · ${approx}${fmtCost(costOf(u, price))}` : ''}`;
 }
 function renderChatUsage() {
   let input = 0, output = 0, cost = 0, priced = true, any = false;
@@ -1539,6 +1551,29 @@ function grow() {
   i.style.height = 'auto';
   i.style.height = Math.min(i.scrollHeight, 200) + 'px';
 }
+/* ---------- feedback and opening links ---------- */
+const REPO_URL = 'https://github.com/safdar1234k/khan-chat';
+function openExternal(url) {
+  const opener = window.__TAURI__?.opener;
+  if (opener?.openUrl) opener.openUrl(url).catch(() => {});
+  else window.open(url, '_blank', 'noopener,noreferrer');
+}
+async function sendFeedback() {
+  const title = $('fb-title').value.trim();
+  const details = $('fb-body').value.trim();
+  if (!title || !details) { toast('Please add a title and some details.'); return; }
+  let tech = '';
+  if ($('fb-tech').checked) {
+    let version = 'website';
+    if (IS_APP) { try { version = 'desktop ' + await window.__TAURI__.app.getVersion(); } catch { version = 'desktop'; } }
+    tech = `\n\n---\nTechnical details: ${version}; ${navigator.userAgent}`;
+  }
+  const body = `${details}${tech}\n\n<!-- khan-chat-feedback -->`.slice(0, 6000);
+  const url = `${REPO_URL}/issues/new?title=${encodeURIComponent(`[${$('fb-type').value}] ${title}`.slice(0, 120))}&body=${encodeURIComponent(body)}&labels=feedback`;
+  openExternal(url);
+  toast('GitHub is opening. Press Submit new issue there to send it.');
+}
+
 /* ---------- desktop updates ---------- */
 const IS_APP = !!window.__TAURI__;
 let pendingUpdate = null;     // the update object from the updater, when one is ready to install
@@ -1645,7 +1680,7 @@ async function startupUpdateCheck() {
       return;
     }
     showBanner(`Version ${info.latest} is available.`, { install: info.signed });
-    if (!info.signed) { $('update-now').hidden = false; $('update-now').textContent = 'Download'; $('update-now').onclick = () => window.open(info.installer, '_blank', 'noopener'); }
+    if (!info.signed) { $('update-now').hidden = false; $('update-now').textContent = 'Download'; $('update-now').onclick = () => openExternal(info.installer); }
   } catch { /* offline or rate limited: stay quiet */ }
 }
 function wireUpdates() {
@@ -1723,6 +1758,11 @@ async function init() {
   $('intent-no').onclick = () => intentAnswer?.(false);
   $('image-model').onchange = async e => { settings.imageModel = e.target.value; await persist(); };
   $('artifacts-btn').onclick = () => { document.body.classList.remove('menu-open'); location.hash = 'artifacts'; };
+  $('fb-send').onclick = sendFeedback;
+  if (IS_APP) document.addEventListener('click', e => {
+    const link = e.target.closest?.('a[href^="http"]');
+    if (link) { e.preventDefault(); openExternal(link.href); }
+  });
   $('compare-btn').onclick = () => { document.body.classList.remove('menu-open'); location.hash = 'compare'; };
   $('projects-btn').onclick = () => { document.body.classList.remove('menu-open'); location.hash = 'projects'; };
   $('chat-usage').onclick = () => { location.hash = 'settings/usage'; };

@@ -330,3 +330,5 @@ aside { gap:2px; padding:10px 8px; }
 #up-notes details { border:1px solid var(--line); border-radius:10px; padding:8px 12px; margin:8px 0; background:var(--card); }
 #up-notes summary { cursor:pointer; font-weight:600; }
 #up-app .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin:10px 0; }
+.label.check, label.check { display:flex !important; flex-direction:row; gap:8px; align-items:flex-start; font-size:14px; }
+label.check input { flex:none; width:auto; margin:3px 0 0; }

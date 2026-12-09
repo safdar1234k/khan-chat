@@ -1,7 +1,7 @@
 import { TOOL_PROMPT, TOOL_NAMES, MAX_STEPS, toolsAvailable, findCalls, isRisky, describe, runTool } from './tools.js';
-import * as db from './db.js?v=18';
-import { PROVIDERS, listModels, streamChat, supportsEffort, generateImage, isImageModel, IMAGE_ORDER, IMAGE_DEFAULTS, NATIVE_SEARCH, webSearch, isChatListed, byNewest } from './providers.js?v=18';
-import { estimateTokens, fmtTokens, fmtCost, priceKey, priceFor, costOf, summarize, chartSVG } from './usage.js?v=18';
+import * as db from './db.js?v=19';
+import { PROVIDERS, listModels, streamChat, supportsEffort, generateImage, isImageModel, IMAGE_ORDER, IMAGE_DEFAULTS, NATIVE_SEARCH, webSearch, isChatListed, byNewest } from './providers.js?v=19';
+import { estimateTokens, fmtTokens, fmtCost, priceKey, priceFor, costOf, summarize, chartSVG } from './usage.js?v=19';
 import { render } from './markdown.js';
 
 const $ = id => document.getElementById(id);
@@ -1132,7 +1132,7 @@ function fillSettings() {
   $('system').value = settings.system;
   $('search-key').value = settings.searchKey || '';
   $('tools-on').checked = !!settings.toolsOn; $('tools-folder').value = settings.toolsFolder || ''; $('tools-mode').value = settings.toolsMode || 'manual';
-  for (const id of ['tools-on', 'tools-folder', 'tools-mode']) $(id).disabled = !toolsAvailable();
+  for (const id of ['tools-on', 'tools-folder', 'tools-mode', 'tools-browse']) $(id).disabled = !toolsAvailable();
   $('tools-note').textContent = toolsAvailable() ? 'The assistant can read and write files and run commands, only inside the folder you choose. In Manual it asks before every action.' : 'Only available in the desktop app. Download it from Settings → Download.';
   $('temperature').value = settings.temperature;
   $('max-tokens').value = settings.maxTokens;
@@ -1851,6 +1851,13 @@ async function init() {
   if (window.__TAURI__) $('tab-download').hidden = true;
   $('tools-on').onchange = async e => { settings.toolsOn = e.target.checked; await persist(); };
   $('tools-folder').onchange = async e => { settings.toolsFolder = e.target.value.trim(); await persist(); toast('Saved'); };
+  $('tools-browse').onclick = async () => {
+    try {
+      const dir = await window.__TAURI__.dialog.open({ directory: true, multiple: false, title: 'Choose the workspace folder' });
+      if (!dir) return;
+      settings.toolsFolder = dir; $('tools-folder').value = dir; await persist(); toast('Saved');
+    } catch (e) { toast(`Could not open the folder picker. Type the path instead. ${e?.message || ''}`); }
+  };
   $('tools-mode').onchange = async e => { settings.toolsMode = e.target.value; await persist(); };
   wireUpdates();
   if ('serviceWorker' in navigator && !window.__TAURI__) navigator.serviceWorker.register('./sw.js');

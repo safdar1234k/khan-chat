@@ -110,6 +110,8 @@ fn ws_run(root: String, command: String) -> Result<String, String> {
 fn main() {
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_http::init())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![ws_list, ws_read, ws_write, ws_run]);
 
     #[cfg(feature = "updater")]

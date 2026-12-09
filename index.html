@@ -9,7 +9,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/icon-192.png">
-  <link rel="stylesheet" href="styles.css?v=18">
+  <link rel="stylesheet" href="styles.css?v=19">
 </head>
 <body>
   <aside>
@@ -203,7 +203,7 @@
         <p class="hint" id="tools-note">Lets the assistant read and write files and run commands, only inside one folder you choose. Available in the desktop app.</p>
         <div id="tools-box">
           <label class="check"><input type="checkbox" id="tools-on"> Let the assistant use files and commands</label>
-          <label>Workspace folder<input id="tools-folder" placeholder="Example: C:\Users\you\projects\my-app" autocomplete="off" spellcheck="false"></label>
+          <label>Workspace folder<span class="row"><input id="tools-folder" placeholder="Example: C:\Users\you\projects\my-app" autocomplete="off" spellcheck="false"><button type="button" id="tools-browse">Browse…</button></span></label>
           <label>Permission<select id="tools-mode"><option value="manual">Manual: ask before every action</option><option value="auto">Auto: run without asking (risky commands still ask)</option></select></label>
         </div>
         <h3>Your profile</h3>
@@ -228,6 +228,6 @@
     </form>
   </dialog>
   <div id="toast" role="status" hidden></div>
-  <script type="module" src="js/app.js?v=18"></script>
+  <script type="module" src="js/app.js?v=19"></script>
 </body>
 </html>

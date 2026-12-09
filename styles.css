@@ -24,7 +24,8 @@ header { display:flex; align-items:center; gap:4px; padding:6px 10px; border-bot
 #welcome { padding-top:12vh; color:var(--muted); }
 #welcome h1 { color:var(--text); }
 article { margin-bottom:22px; overflow-wrap:anywhere; }
-article.user .body { background:var(--bubble); padding:10px 14px; border-radius:12px; white-space:pre-wrap; }
+article.user { display:flex; flex-direction:column; align-items:flex-end; padding-left:12%; }
+article.user .body { background:var(--bubble); padding:10px 14px; border-radius:12px; white-space:pre-wrap; max-width:100%; }
 .who { font-size:13px; font-weight:600; color:var(--muted); margin-bottom:4px; }
 .actions button { border:0; background:none; color:var(--muted); font-size:13px; padding:4px 8px 4px 0; }
 .error { color:#d33; font-size:14px; }
@@ -335,3 +336,15 @@ label.check input { flex:none; width:auto; margin:3px 0 0; }
 
 article.tool .body { font:12.5px/1.45 ui-monospace,Menlo,Consolas,monospace; max-height:160px; overflow:auto; opacity:.85; }
 article.tool .who { font-size:12px; opacity:.7; }
+
+.toolrow { margin:6px 0; }
+.toolhead { display:flex; align-items:center; gap:8px; border:0; background:none; color:var(--muted); font-size:15px; padding:4px 0; cursor:pointer; text-align:left; }
+.toolhead .bad { color:#e5646b; font-size:14px; }
+.toolhead .chev { display:inline-block; transition:transform .15s; font-size:18px; line-height:1; }
+.toolhead[aria-expanded="true"] .chev { transform:rotate(90deg); }
+.tooldetail { margin:4px 0 6px; display:flex; flex-direction:column; gap:8px; }
+.plate { position:relative; display:flex; align-items:center; background:var(--code); border:1px solid var(--line); border-radius:10px; }
+.plate pre { flex:1; min-width:0; margin:0; padding:9px 44px 9px 12px; font-size:13px; max-height:260px; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; }
+.plate .icon-copy { position:absolute; right:8px; top:50%; transform:translateY(-50%); border:0; background:none; color:var(--muted); padding:5px; border-radius:6px; cursor:pointer; display:flex; }
+.plate.multi .icon-copy { top:8px; transform:none; }
+.plate .icon-copy:hover { color:var(--text); background:var(--bubble); }

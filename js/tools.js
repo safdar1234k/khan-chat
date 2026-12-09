@@ -59,3 +59,20 @@ export async function runTool(root, call) {
     default: throw new Error(call.error || 'Unknown tool.');
   }
 }
+
+/** Removes tool blocks (finished or still being written) from a reply. */
+export const stripTool = text => String(text || '').replace(/```khan-tool[\s\S]*?(```|$)/g, '').trim();
+
+const short = p => String(p || '.').slice(0, 60);
+export function toolLabel(call, busy) {
+  const t = {
+    run_command: ['Running a command', 'Ran a command'],
+    read_file: [`Reading ${short(call.path)}`, `Read ${short(call.path)}`],
+    write_file: [`Writing ${short(call.path)}`, `Wrote ${short(call.path)}`],
+    list_files: [`Listing ${short(call.path)}`, `Listed ${short(call.path)}`],
+  }[call.tool];
+  return t ? t[busy ? 0 : 1] : 'Action';
+}
+/** What the expandable row shows as "the command". */
+export const toolText = call => call.tool === 'run_command' ? String(call.command || '')
+  : call.tool === 'write_file' ? `${call.path}\n\n${call.content ?? ''}` : String(call.path || '.');

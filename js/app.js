@@ -1,7 +1,7 @@
-import { TOOL_PROMPT, TOOL_NAMES, MAX_STEPS, toolsAvailable, findCalls, isRisky, describe, runTool } from './tools.js';
-import * as db from './db.js?v=19';
-import { PROVIDERS, listModels, streamChat, supportsEffort, generateImage, isImageModel, IMAGE_ORDER, IMAGE_DEFAULTS, NATIVE_SEARCH, webSearch, isChatListed, byNewest } from './providers.js?v=19';
-import { estimateTokens, fmtTokens, fmtCost, priceKey, priceFor, costOf, summarize, chartSVG } from './usage.js?v=19';
+import { TOOL_PROMPT, TOOL_NAMES, MAX_STEPS, toolsAvailable, findCalls, isRisky, describe, runTool, stripTool, toolLabel, toolText } from './tools.js';
+import * as db from './db.js?v=20';
+import { PROVIDERS, listModels, streamChat, supportsEffort, generateImage, isImageModel, IMAGE_ORDER, IMAGE_DEFAULTS, NATIVE_SEARCH, webSearch, isChatListed, byNewest } from './providers.js?v=20';
+import { estimateTokens, fmtTokens, fmtCost, priceKey, priceFor, costOf, summarize, chartSVG } from './usage.js?v=20';
 import { render } from './markdown.js';
 
 const $ = id => document.getElementById(id);
@@ -498,7 +498,7 @@ async function copy(text) {
   catch { toast('Copy failed. Select the text and copy it manually.'); }
 }
 const isLive = message => active?.reply === message;
-function fillBody(body, message) {
+function fillBody(body, message, result) {
   if (message.role === 'user') {
     const files = (message.files || []).map(f => f.kind === 'image'
       ? el('img', { className: 'attached', src: f.data, alt: f.name })
@@ -510,9 +510,12 @@ function fillBody(body, message) {
       el('p', { className: 'hint', textContent: message.content + (message.model ? ` · Made with ${message.model}` : '') }));
   }
   else {
-    body.innerHTML = render(message.content) || (message.error || !isLive(message) ? '' :
+    const calls = message.content.includes('```khan-tool') ? findCalls(message.content) : null;
+    const shown = calls ? stripTool(message.content) : message.content;
+    body.innerHTML = render(shown) || (message.error || !isLive(message) || calls ? '' :
       `<p class="typing"><span class="wave"><i></i><i></i><i></i></span><span class="shimmer">${message.imagePrompt ? 'Creating your image' : message.status || 'Thinking'}</span></p>`);
-    if (message.content && isLive(message)) {
+    if (calls) body.append(toolRow(message, calls[0], result));
+    else if (message.content && isLive(message)) {
       body.insertAdjacentHTML('beforeend', '<div class="live"><span class="wave"><i></i><i></i><i></i></span><span class="shimmer">Writing</span></div>');
     }
   }
@@ -523,6 +526,54 @@ function who(message) {
   const name = mine ? settings.profile?.name || 'You' : message.model || 'Assistant';
   paintAvatar(avatar, mine ? name : 'K', mine ? settings.profile?.picture : '');
   return el('div', { className: 'who' }, avatar, name);
+}
+const openTools = new WeakSet();
+const ICON_COPY = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg>';
+function plate(text) {
+  const multi = text.includes('\n');
+  const btn = el('button', { type: 'button', className: 'icon-copy', title: 'Copy', 'aria-label': 'Copy', onclick: () => copy(text) });
+  btn.innerHTML = ICON_COPY;
+  return el('div', { className: `plate${multi ? ' multi' : ''}` }, el('pre', { textContent: text }), btn);
+}
+function toolRow(message, call, result) {
+  const text = result?.content.replace(/^Result of [^\n]*:\n/, '');
+  const state = !call ? 'work' : !result ? (toolBusy ? 'work' : 'skip') : /^The user denied/.test(text) ? 'denied' : /^Error|^Exit code: (?!0\b)/.test(text) ? 'failed' : 'done';
+  const label = el('span', { className: state === 'work' ? 'shimmer' : '', textContent: call ? toolLabel(call, state === 'work') : 'Preparing an action' });
+  const head = el('button', { type: 'button', className: 'toolhead', 'aria-expanded': String(openTools.has(message)) }, label,
+    ...(state === 'failed' || state === 'denied' ? [el('span', { className: 'bad', textContent: state === 'denied' ? 'Denied' : 'Failed' })] : []),
+    el('span', { className: 'chev', textContent: '›' }));
+  const detail = el('div', { className: 'tooldetail', hidden: !openTools.has(message) });
+  if (call) detail.append(plate(toolText(call)));
+  if (text) detail.append(plate(text));
+  head.onclick = () => {
+    const open = detail.hidden;
+    detail.hidden = !open; head.setAttribute('aria-expanded', String(open));
+    open ? openTools.add(message) : openTools.delete(message);
+  };
+  return el('div', { className: 'toolrow' }, head, detail);
+}
+function agentNode(items) {
+  const msgs = items.filter(([m]) => m.role === 'assistant');
+  const node = el('article', { className: 'assistant' }, who(msgs[0][0]));
+  items.forEach(([m], k) => {
+    if (m.role !== 'assistant') return;
+    const body = el('div', { className: 'body' });
+    const next = items[k + 1]?.[0];
+    fillBody(body, m, next?.toolResult ? next : undefined);
+    node.append(body);
+  });
+  const last = msgs.at(-1)[0];
+  const text = msgs.map(([m]) => stripTool(m.content)).filter(Boolean).join('\n\n');
+  const src = sourcesNode(last);
+  if (src) node.append(src);
+  if (last.error) node.append(el('div', { className: 'error', textContent: last.content ? last.error : `${last.error} This message will not be sent again unless you press Retry.` }));
+  const actions = el('div', { className: 'actions' }, el('button', { textContent: 'Copy', onclick: () => copy(text) }));
+  if (!active) actions.append(el('button', { textContent: last.content ? 'Regenerate' : 'Retry', onclick: () => regenerate(items[0][1]) }));
+  if (current?.projectId && last.content && projectById(current.projectId)) actions.append(el('button', { textContent: 'Remember', title: 'Save this to the project memory', onclick: () => remember(last) }));
+  if (last.images?.length) actions.append(el('button', { textContent: 'Download', onclick: () => downloadImage(last) }));
+  if (last.usage) actions.append(el('span', { className: 'meta', textContent: usageLine(last), title: 'Tokens used by this reply' }));
+  node.append(actions);
+  return node;
 }
 function messageNode(message, index) {
   const body = el('div', { className: 'body' });
@@ -550,7 +601,14 @@ function renderMessages() {
   const box = $('messages');
   const list = current?.messages || [];
   $('welcome').hidden = list.length > 0;
-  box.replaceChildren(...list.map(messageNode));
+  const turns = [];
+  list.forEach((m, i) => {
+    const last = turns.at(-1);
+    if ((m.role === 'assistant' || m.toolResult) && last?.agent) last.items.push([m, i]);
+    else if (m.role === 'assistant') turns.push({ agent: true, items: [[m, i]] });
+    else turns.push({ items: [[m, i]] });
+  });
+  box.replaceChildren(...turns.map(t => (t.agent ? agentNode(t.items) : messageNode(t.items[0][0], t.items[0][1]))));
   $('scroller').scrollTop = $('scroller').scrollHeight;
   $('send').hidden = !!active;
   $('stop').hidden = !active;
@@ -931,7 +989,7 @@ async function generate(chat, { search = false } = {}) {
   const paint = () => {
     queued = false;
     if (current !== chat || !active) return;
-    const body = $('messages').lastElementChild?.querySelector('.body');
+    const body = [...($('messages').lastElementChild?.querySelectorAll('.body') || [])].pop();
     if (!body) return;
     const s = $('scroller');
     const atBottom = s.scrollHeight - s.scrollTop - s.clientHeight < 80;
@@ -987,9 +1045,14 @@ async function generate(chat, { search = false } = {}) {
   return reply;
 }
 const toolsOn = () => settings.toolsOn && toolsAvailable() && !!settings.toolsFolder;
+let toolBusy = false;
 async function toolStep(chat, reply) {
   const [call] = findCalls(reply.content);
   if (!call) return;
+  toolBusy = true;
+  try { await toolStepInner(chat, call); } finally { toolBusy = false; }
+}
+async function toolStepInner(chat, call) {
   chat._steps = (chat._steps || 0) + 1;
   let result;
   if (chat._steps > MAX_STEPS) result = `Stopped: more than ${MAX_STEPS} tool steps in a row. Tell the user what you did so far.`;

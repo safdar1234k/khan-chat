@@ -1,6 +1,6 @@
 // Network first so updates arrive; cached copy when offline. API calls are never cached.
-const CACHE = 'khanchat-v19';
-const FILES = ['./', 'index.html', 'sandbox.html', 'styles.css?v=19', 'manifest.webmanifest', 'js/app.js?v=19', 'js/db.js?v=19', 'js/providers.js?v=19', 'js/usage.js?v=19', 'js/markdown.js', 'js/tools.js', 'icons/icon-192.png', 'icons/icon-512.png'];
+const CACHE = 'khanchat-v20';
+const FILES = ['./', 'index.html', 'sandbox.html', 'styles.css?v=20', 'manifest.webmanifest', 'js/app.js?v=20', 'js/db.js?v=20', 'js/providers.js?v=20', 'js/usage.js?v=20', 'js/markdown.js', 'js/tools.js', 'icons/icon-192.png', 'icons/icon-512.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(
   caches.keys().then(keys => Promise.all(keys.filter(k => k.startsWith('khanchat-') && k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())));

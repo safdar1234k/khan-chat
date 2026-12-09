@@ -1,0 +1,32 @@
+name: Feedback alert
+# Sends a WhatsApp message through CallMeBot when feedback is submitted from KHAN Chat.
+# It does nothing until the repository secrets WHATSAPP_PHONE and CALLMEBOT_KEY are set.
+on:
+  issues:
+    types: [opened]
+permissions: {}
+jobs:
+  whatsapp:
+    if: contains(github.event.issue.body, 'khan-chat-feedback')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Send the alert
+        env:
+          PHONE: ${{ secrets.WHATSAPP_PHONE }}
+          KEY: ${{ secrets.CALLMEBOT_KEY }}
+          TITLE: ${{ github.event.issue.title }}
+          BODY: ${{ github.event.issue.body }}
+          URL: ${{ github.event.issue.html_url }}
+          AUTHOR: ${{ github.event.issue.user.login }}
+        run: |
+          if [ -z "$PHONE" ] || [ -z "$KEY" ]; then
+            echo "WhatsApp alert is not set up yet (secrets missing)."
+            exit 0
+          fi
+          TEXT="New KHAN Chat feedback from ${AUTHOR}: ${TITLE}
+          ${BODY:0:300}
+          ${URL}"
+          curl -sS -G "https://api.callmebot.com/whatsapp.php" \
+            --data-urlencode "phone=${PHONE}" \
+            --data-urlencode "text=${TEXT}" \
+            --data-urlencode "apikey=${KEY}"

@@ -17,8 +17,9 @@ def read_n(s, n):
     return buf
 
 qemu, kernel, initrd, image, accel = sys.argv[1:6]
+share = sys.argv[6] if len(sys.argv) > 6 else None
 port = 45123
-args = [qemu, '-machine', f'q35,accel={accel}', '-m', '1024', '-smp', '2', '-display', 'none', '-no-reboot',
+args = [qemu] + (['-L', share] if share else []) + ['-machine', f'q35,accel={accel}', '-m', '1024', '-smp', '2', '-display', 'none', '-no-reboot',
         '-kernel', kernel, '-initrd', initrd,
         '-append', 'root=/dev/vda rootfstype=ext4 rw init=/khan-init quiet khan_net=0',
         '-drive', f'file={image},format=raw,if=virtio,snapshot=on',

@@ -1,11 +1,16 @@
-name: Sandbox VM image
+name: Sandbox VM packages
 
-# Builds the Linux image used by the Windows and Mac sandbox (runs inside QEMU) and boots it to prove it works.
+# Builds the sandbox for Windows and Mac: a small Linux image that runs inside QEMU.
+# Each system's package is booted once here to prove it works, then added to the sandbox release and packages.json.
 on:
   workflow_dispatch:
+    inputs:
+      version:
+        description: Sandbox release version to add the packages to
+        default: "1.0.0"
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   image:
@@ -32,19 +37,147 @@ jobs:
           sudo mkfs.ext4 -q -F -L khan -d rootfs out/rootfs.img
           ls -lh out
 
-      - name: Boot test with QEMU
+      - name: Boot test with QEMU (Python client)
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq qemu-system-x86
           python3 sandbox-vm/test_client.py qemu-system-x86_64 out/vmlinuz out/initramfs out/rootfs.img kvm:tcg
 
-      - name: Pack
+      - name: Boot test with the app's own Rust code
         run: |
-          cd out && mkdir vm && mv vmlinuz initramfs rootfs.img vm/
-          tar -czf ../khan-sandbox-vm-x86_64.tar.gz vm
-          ls -lh ../khan-sandbox-vm-x86_64.tar.gz
+          mkdir -p pkg/qemu pkg/vm
+          cp out/vmlinuz out/initramfs out/rootfs.img pkg/vm/
+          cp "$(which qemu-system-x86_64)" pkg/qemu/
+          ln -s /usr/share/qemu pkg/qemu/share
+          cd sandbox-vm/vmtest && cargo run --release -- "$GITHUB_WORKSPACE/pkg"
+
+      - name: Pack the guest
+        run: |
+          mkdir -p guest/vm && cp out/vmlinuz out/initramfs out/rootfs.img guest/vm/
+          tar -czf guest-vm.tar.gz -C guest vm
+          ls -lh guest-vm.tar.gz
 
       - uses: actions/upload-artifact@v4
         with:
-          name: khan-sandbox-vm-x86_64
-          path: khan-sandbox-vm-x86_64.tar.gz
-          retention-days: 7
+          name: guest-vm
+          path: guest-vm.tar.gz
+          retention-days: 3
+
+  windows:
+    needs: image
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: guest-vm
+      - name: Stage QEMU and the guest
+        run: |
+          set -e
+          choco install qemu -y --no-progress
+          Q="/c/Program Files/qemu"
+          mkdir -p stage/qemu
+          cp "$Q/qemu-system-x86_64.exe" stage/qemu/
+          cp "$Q"/*.dll stage/qemu/
+          cp -r "$Q/share" stage/qemu/share
+          tar -xzf guest-vm.tar.gz -C stage
+          ls -lh stage stage/vm stage/qemu | head -40
+      - name: Boot test
+        run: |
+          python sandbox-vm/test_client.py stage/qemu/qemu-system-x86_64.exe stage/vm/vmlinuz stage/vm/initramfs stage/vm/rootfs.img whpx:tcg stage/qemu/share
+      - name: Pack
+        run: |
+          tar -czf khan-sandbox-windows-x64.tar.gz -C stage qemu vm
+          ls -lh khan-sandbox-windows-x64.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pkg-windows
+          path: khan-sandbox-windows-x64.tar.gz
+          retention-days: 3
+
+  mac:
+    needs: image
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-13
+            name: mac-x64
+          - runner: macos-14
+            name: mac-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: guest-vm
+      - name: Stage QEMU and the guest
+        run: |
+          set -e
+          brew install qemu dylibbundler
+          mkdir -p stage/qemu
+          cp "$(brew --prefix)/bin/qemu-system-x86_64" stage/qemu/
+          dylibbundler -of -b -x stage/qemu/qemu-system-x86_64 -d stage/qemu/libs -p @executable_path/libs
+          cp -R "$(brew --prefix qemu)/share/qemu" stage/qemu/share
+          cat > ent.plist <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict><key>com.apple.security.hypervisor</key><true/></dict></plist>
+          PLIST
+          for f in stage/qemu/libs/*.dylib; do codesign --force --sign - "$f"; done
+          codesign --force --sign - --entitlements ent.plist stage/qemu/qemu-system-x86_64
+          tar -xzf guest-vm.tar.gz -C stage
+          du -sh stage/qemu stage/vm
+      - name: Boot test
+        run: |
+          python3 sandbox-vm/test_client.py stage/qemu/qemu-system-x86_64 stage/vm/vmlinuz stage/vm/initramfs stage/vm/rootfs.img hvf:tcg stage/qemu/share
+      - name: Pack
+        run: |
+          tar -czf khan-sandbox-${{ matrix.name }}.tar.gz -C stage qemu vm
+          ls -lh khan-sandbox-${{ matrix.name }}.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pkg-${{ matrix.name }}
+          path: khan-sandbox-${{ matrix.name }}.tar.gz
+          retention-days: 3
+
+  publish:
+    needs: [windows, mac]
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: pkg-*
+          merge-multiple: true
+      - name: Add to the sandbox release and packages.json
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -e
+          TAG="sandbox-v$VERSION"
+          ls -lh *.tar.gz
+          gh release upload "$TAG" khan-sandbox-*.tar.gz --clobber
+          python3 - <<PY
+          import hashlib, json, os
+          d = json.load(open('packages.json'))
+          p = next(x for x in d['packages'] if x['id'] == 'sandbox')
+          base = 'https://github.com/${{ github.repository }}/releases/download/$TAG/'
+          for key, name in [('windows', 'khan-sandbox-windows-x64.tar.gz'), ('mac-x64', 'khan-sandbox-mac-x64.tar.gz'), ('mac-arm', 'khan-sandbox-mac-arm.tar.gz')]:
+              if os.path.exists(name):
+                  h = hashlib.sha256()
+                  with open(name, 'rb') as f:
+                      for c in iter(lambda: f.read(1 << 20), b''): h.update(c)
+                  p['assets'][key] = {'url': base + name, 'sha256': h.hexdigest(), 'size': os.path.getsize(name)}
+          p['description'] = "A small isolated Linux environment (bash, git, python, node) where the assistant can run commands without touching your computer. Network and your files stay off unless you allow them. Windows and Mac packages run it inside a small virtual machine, so they are larger and start slower."
+          json.dump(d, open('packages.json', 'w'), indent=2)
+          PY
+          git config user.name "Safdar Munir"
+          git config user.email "safdarmunir00001@gmail.com"
+          git add packages.json
+          git commit -m "List the Windows and Mac sandbox packages" || exit 0
+          git pull --rebase origin main
+          git push origin HEAD:main

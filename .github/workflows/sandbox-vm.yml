@@ -84,6 +84,15 @@ jobs:
           cp -r "$Q/share" stage/qemu/share
           tar -xzf guest-vm.tar.gz -C stage
           ls -lh stage stage/vm stage/qemu | head -40
+      - name: QEMU diagnostics
+        continue-on-error: true
+        run: |
+          cd stage/qemu
+          ./qemu-system-x86_64.exe --version || echo "version failed: $?"
+          ./qemu-system-x86_64.exe -L share -machine help | head -3 || true
+          ./qemu-system-x86_64.exe -L share -accel help || true
+          (timeout 15 ./qemu-system-x86_64.exe -L share -machine q35,accel=tcg -display none -chardev socket,id=a,host=127.0.0.1,port=45999,server=on,wait=off -serial chardev:a -nic none > ../diag.out 2>&1; echo "exit $?" >> ../diag.out) &
+          sleep 6; netstat -ano | grep 45999 || echo "port 45999 not listening"; sleep 10; cat ../diag.out
       - name: Boot test
         run: |
           python sandbox-vm/test_client.py stage/qemu/qemu-system-x86_64.exe stage/vm/vmlinuz stage/vm/initramfs stage/vm/rootfs.img whpx:tcg stage/qemu/share
@@ -119,7 +128,7 @@ jobs:
           brew install qemu dylibbundler
           mkdir -p stage/qemu
           cp "$(brew --prefix)/bin/qemu-system-x86_64" stage/qemu/
-          dylibbundler -of -b -x stage/qemu/qemu-system-x86_64 -d stage/qemu/libs -p @executable_path/libs
+          dylibbundler -cd -of -b -x stage/qemu/qemu-system-x86_64 -d stage/qemu/libs -p @executable_path/libs
           cp -R "$(brew --prefix qemu)/share/qemu" stage/qemu/share
           cat > ent.plist <<'PLIST'
           <?xml version="1.0" encoding="UTF-8"?>

@@ -73,39 +73,35 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: guest-vm
+      - name: Install a QEMU that starts
+        shell: pwsh
+        run: |
+          # The newest package is a development snapshot that hangs on this machine type, so look for one that starts.
+          $versions = choco search qemu --exact --all-versions --limit-output | ForEach-Object { ($_ -split '\|')[1] }
+          Write-Host "Versions: $($versions -join ', ')"
+          $ok = $false
+          foreach ($v in $versions | Select-Object -First 8) {
+            choco uninstall qemu -y --no-progress 2>&1 | Out-Null
+            choco install qemu --version $v -y --no-progress 2>&1 | Select-Object -Last 2
+            $exe = "C:\Program Files\qemu\qemu-system-x86_64.exe"
+            if (-not (Test-Path $exe)) { continue }
+            $p = Start-Process -FilePath $exe -ArgumentList "--version" -RedirectStandardOutput "$env:RUNNER_TEMP\v.txt" -NoNewWindow -PassThru
+            if ($p.WaitForExit(20000)) { Write-Host "QEMU $v starts: $(Get-Content "$env:RUNNER_TEMP\v.txt" | Select-Object -First 1)"; $ok = $true; break }
+            Write-Host "QEMU $v hangs, trying an older one"; $p.Kill()
+          }
+          if (-not $ok) { throw "No QEMU version that starts was found" }
       - name: Stage QEMU and the guest
+        shell: bash
         run: |
           set -e
-          choco install qemu -y --no-progress
           Q="/c/Program Files/qemu"
           mkdir -p stage/qemu
           cp "$Q/qemu-system-x86_64.exe" stage/qemu/
           cp "$Q"/*.dll stage/qemu/
+          [ -d "$Q/lib" ] && cp -r "$Q/lib" stage/qemu/lib || true
           cp -r "$Q/share" stage/qemu/share
           tar -xzf guest-vm.tar.gz -C stage
-          ls -lh stage stage/vm stage/qemu | head -40
-      - name: QEMU diagnostics
-        continue-on-error: true
-        timeout-minutes: 5
-        shell: pwsh
-        run: |
-          $dir = "C:\Program Files\qemu"
-          foreach ($exe in @("qemu-img.exe", "qemu-system-x86_64.exe")) {
-            Write-Host "--- $exe --version"
-            $p = Start-Process -FilePath "$dir\$exe" -ArgumentList "--version" -RedirectStandardOutput "$env:RUNNER_TEMP\o.txt" -RedirectStandardError "$env:RUNNER_TEMP\e.txt" -NoNewWindow -PassThru
-            Start-Sleep -Seconds 15
-            if ($p.HasExited) { "exit $($p.ExitCode)"; Get-Content "$env:RUNNER_TEMP\o.txt" | Select-Object -First 3 }
-            else {
-              "STILL RUNNING after 15 s; threads: $($p.Threads.Count); modules: $($p.Modules.Count)"
-              $p.Modules | Select-Object -Last 6 | ForEach-Object { $_.FileName }
-              $p.Threads | Select-Object -First 4 | ForEach-Object { "thread $($_.Id) state $($_.ThreadState) wait $($_.WaitReason)" }
-              $p.Kill()
-            }
-            Get-Content "$env:RUNNER_TEMP\e.txt" -ErrorAction SilentlyContinue | Select-Object -First 5
-          }
-          Write-Host "--- via cmd with stdin closed"
-          cmd /c "`"$dir\qemu-system-x86_64.exe`" --version < NUL > $env:RUNNER_TEMP\c.txt 2>&1"
-          Get-Content "$env:RUNNER_TEMP\c.txt" -ErrorAction SilentlyContinue | Select-Object -First 3
+          du -sh stage/qemu stage/vm
       - name: Boot test
         timeout-minutes: 15
         run: |

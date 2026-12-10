@@ -76,3 +76,13 @@ export function toolLabel(call, busy) {
 /** What the expandable row shows as "the command". */
 export const toolText = call => call.tool === 'run_command' ? String(call.command || '')
   : call.tool === 'write_file' ? `${call.path}\n\n${call.content ?? ''}` : String(call.path || '.');
+
+export const SANDBOX_PROMPT = `Commands and files here live inside an isolated Linux sandbox (Alpine Linux, bash, git, python3, node, npm, curl). The working folder is /work and every path is relative to it. Network access may be off. The sandbox is separate from the user's computer.`;
+
+/** Short text listing what the sandbox changed, for the approval question. */
+export function describeChanges(ch) {
+  const parts = [['new', ch.added], ['changed', ch.modified], ['deleted', ch.deleted]].filter(([, l]) => l.length);
+  const names = [...ch.added, ...ch.modified, ...ch.deleted];
+  return `${parts.map(([k, l]) => `${l.length} ${k}`).join(', ')}: ${names.slice(0, 5).join(', ')}${names.length > 5 ? `, +${names.length - 5} more` : ''}`;
+}
+export const hasChanges = ch => !!(ch.added.length || ch.modified.length || ch.deleted.length);

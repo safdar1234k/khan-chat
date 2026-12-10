@@ -7,6 +7,8 @@ use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+mod sandbox;
+
 const MAX_OUT: usize = 20_000;
 
 fn clip(mut text: String) -> String {
@@ -72,15 +74,9 @@ fn ws_write(root: String, path: String, content: String) -> Result<String, Strin
     Ok(format!("Wrote {} bytes to {}", content.len(), path))
 }
 
-#[tauri::command]
-fn ws_run(root: String, command: String) -> Result<String, String> {
-    inside(&root, "")?; // checks the folder exists (cmd.exe cannot start in a \\?\ path, so the typed path is used)
-    #[cfg(windows)]
-    let mut cmd = { let mut c = Command::new("cmd"); c.args(["/C", &command]); c };
-    #[cfg(not(windows))]
-    let mut cmd = { let mut c = Command::new("sh"); c.args(["-c", &command]); c };
+/// Runs a prepared command, stops it after 60 seconds, and returns its output as text.
+fn run_limited(cmd: &mut Command) -> Result<String, String> {
     let mut child = cmd
-        .current_dir(Path::new(&root))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -107,6 +103,17 @@ fn ws_run(root: String, command: String) -> Result<String, String> {
     if !stdout.is_empty() { text.push_str(&format!("Output:\n{stdout}\n")); }
     if !stderr.is_empty() { text.push_str(&format!("Errors:\n{stderr}\n")); }
     Ok(clip(text))
+}
+
+#[tauri::command]
+fn ws_run(root: String, command: String) -> Result<String, String> {
+    inside(&root, "")?; // checks the folder exists (cmd.exe cannot start in a \\?\ path, so the typed path is used)
+    #[cfg(windows)]
+    let mut cmd = { let mut c = Command::new("cmd"); c.args(["/C", &command]); c };
+    #[cfg(not(windows))]
+    let mut cmd = { let mut c = Command::new("sh"); c.args(["-c", &command]); c };
+    cmd.current_dir(Path::new(&root));
+    run_limited(&mut cmd)
 }
 
 // ---------- Packages (optional add-ons the user downloads in Settings > Packages) ----------
@@ -207,12 +214,107 @@ fn pkg_remove(app: tauri::AppHandle, id: String) -> Result<(), String> {
     Ok(())
 }
 
+// ---------- KHAN Sandbox (Linux for now) ----------
+
+fn sbx_paths(app: &tauri::AppHandle) -> Result<(PathBuf, PathBuf, PathBuf, PathBuf, PathBuf), String> {
+    let dir = pkg_dir(app, "sandbox")?;
+    Ok((dir.join("root"), dir.join("work"), dir.join("baseline.txt"), dir.join("synced-for.txt"), dir))
+}
+
+/// Unpacks the downloaded package so it can be used. Safe to run again.
+#[tauri::command]
+fn sbx_prepare(app: tauri::AppHandle, version: String) -> Result<String, String> {
+    let (root, _, _, _, dir) = sbx_paths(&app)?;
+    let ready = root.join(".ready");
+    if std::fs::read_to_string(&ready).map(|v| v == version).unwrap_or(false) { return Ok("ready".into()); }
+    let file = std::fs::File::open(dir.join("package.bin")).map_err(|e| format!("The sandbox package is not downloaded: {e}"))?;
+    if root.exists() { std::fs::remove_dir_all(&root).map_err(|e| e.to_string())?; }
+    std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
+    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(file));
+    archive.set_preserve_permissions(true);
+    archive.unpack(&root).map_err(|e| format!("Could not unpack the sandbox: {e}"))?;
+    std::fs::write(&ready, version).map_err(|e| e.to_string())?;
+    Ok("ready".into())
+}
+
+/// Makes sure the sandbox's work folder matches the workspace the user allowed (or holds no copy at all).
+fn sbx_sync(app: &tauri::AppHandle, workspace: &Option<String>) -> Result<PathBuf, String> {
+    let (root, work, baseline, marker, _) = sbx_paths(app)?;
+    if !root.join(".ready").exists() { return Err("The sandbox is not set up. Open Settings, Packages and add it to KHAN Chat.".into()); }
+    match workspace {
+        Some(ws) => {
+            let ws = Path::new(ws).canonicalize().map_err(|e| format!("Workspace folder not found: {e}"))?;
+            let want = ws.to_string_lossy().to_string();
+            if std::fs::read_to_string(&marker).ok().as_deref() != Some(want.as_str()) {
+                sandbox::sync_in(&ws, &work, &baseline)?;
+                std::fs::write(&marker, want).map_err(|e| e.to_string())?;
+            }
+        }
+        None => {
+            // Workspace access is off: make sure no copy of it is left inside the sandbox.
+            if marker.exists() { let _ = std::fs::remove_dir_all(&work); let _ = std::fs::remove_file(&marker); let _ = std::fs::remove_file(&baseline); }
+        }
+    }
+    std::fs::create_dir_all(&work).map_err(|e| e.to_string())?;
+    Ok(work)
+}
+
+/// The folder the sandbox works in (used for the file tools while the sandbox is selected).
+#[tauri::command]
+fn sbx_work(app: tauri::AppHandle, workspace: Option<String>) -> Result<String, String> {
+    Ok(sbx_sync(&app, &workspace)?.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+fn sbx_run(app: tauri::AppHandle, command: String, network: bool, workspace: Option<String>) -> Result<String, String> {
+    #[cfg(not(target_os = "linux"))]
+    { let _ = (&app, &command, network, &workspace); return Err("The sandbox runs on Linux for now. Windows and Mac are coming later.".into()); }
+    #[cfg(target_os = "linux")]
+    {
+        let work = sbx_sync(&app, &workspace)?;
+        let (root, _, _, _, _) = sbx_paths(&app)?;
+        let libs = format!("{}:{}", root.join("lib").display(), root.join("usr/lib").display());
+        let mut cmd = Command::new(root.join("lib/ld-musl-x86_64.so.1"));
+        cmd.arg("--library-path").arg(libs).arg(root.join("usr/bin/bwrap"))
+            .args(sandbox::jail_args(&root, &work, network, Some(Path::new("/etc/resolv.conf"))))
+            .args(["/bin/sh", "-c", &format!("ulimit -t 120; ulimit -f 2097152; {command}")]);
+        let mut text = run_limited(&mut cmd)?;
+        if text.contains("uid map") || text.contains("No permissions to create") || text.contains("Operation not permitted") {
+            text.push_str("\nThis computer blocks the isolation the sandbox needs (unprivileged user namespaces). On Ubuntu 24.04 you can allow it with: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0");
+        }
+        Ok(text)
+    }
+}
+
+/// What the sandbox changed in its copy of the workspace (JSON).
+#[tauri::command]
+fn sbx_changes(app: tauri::AppHandle) -> Result<String, String> {
+    let (_, work, baseline, marker, _) = sbx_paths(&app)?;
+    if !marker.exists() { return Ok(sandbox::Changes::default().to_json()); }
+    Ok(sandbox::changes(&work, &baseline)?.to_json())
+}
+
+/// approve = true copies the changes into the real workspace; false undoes them in the sandbox.
+#[tauri::command]
+fn sbx_resolve(app: tauri::AppHandle, approve: bool) -> Result<String, String> {
+    let (_, work, baseline, marker, _) = sbx_paths(&app)?;
+    let ws = std::fs::read_to_string(&marker).map_err(|_| "The sandbox has no workspace copy.".to_string())?;
+    Ok(sandbox::resolve(Path::new(&ws), &work, &baseline, approve)?.to_json())
+}
+
+#[tauri::command]
+fn sbx_reset(app: tauri::AppHandle) -> Result<(), String> {
+    let (_, work, baseline, marker, _) = sbx_paths(&app)?;
+    let _ = std::fs::remove_dir_all(&work); let _ = std::fs::remove_file(&marker); let _ = std::fs::remove_file(&baseline);
+    Ok(())
+}
+
 fn main() {
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_http::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![ws_list, ws_read, ws_write, ws_run, pkg_install, pkg_import, pkg_list, pkg_remove]);
+        .invoke_handler(tauri::generate_handler![ws_list, ws_read, ws_write, ws_run, pkg_install, pkg_import, pkg_list, pkg_remove, sbx_prepare, sbx_work, sbx_run, sbx_changes, sbx_resolve, sbx_reset]);
 
     #[cfg(feature = "updater")]
     let builder = builder

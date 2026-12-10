@@ -1,8 +1,8 @@
 import { initPackages, sandboxConnected } from './packages.js';
-import { TOOL_PROMPT, TOOL_NAMES, MAX_STEPS, toolsAvailable, findCalls, isRisky, describe, runTool, stripTool, toolLabel, toolText } from './tools.js';
-import * as db from './db.js?v=21';
-import { PROVIDERS, listModels, streamChat, supportsEffort, generateImage, isImageModel, IMAGE_ORDER, IMAGE_DEFAULTS, NATIVE_SEARCH, webSearch, isChatListed, byNewest } from './providers.js?v=21';
-import { estimateTokens, fmtTokens, fmtCost, priceKey, priceFor, costOf, summarize, chartSVG } from './usage.js?v=21';
+import { TOOL_PROMPT, TOOL_NAMES, MAX_STEPS, toolsAvailable, findCalls, isRisky, describe, runTool, stripTool, toolLabel, toolText, SANDBOX_PROMPT, describeChanges, hasChanges } from './tools.js';
+import * as db from './db.js?v=22';
+import { PROVIDERS, listModels, streamChat, supportsEffort, generateImage, isImageModel, IMAGE_ORDER, IMAGE_DEFAULTS, NATIVE_SEARCH, webSearch, isChatListed, byNewest } from './providers.js?v=22';
+import { estimateTokens, fmtTokens, fmtCost, priceKey, priceFor, costOf, summarize, chartSVG } from './usage.js?v=22';
 import { render } from './markdown.js';
 
 const $ = id => document.getElementById(id);
@@ -977,7 +977,7 @@ async function generate(chat, { search = false } = {}) {
   const model = selectedModel();
   const history = sendable(chat.messages);
   const project = chat.projectId && projectById(chat.projectId);
-  let system = [settings.system, project && projectContext(project), chat.kind === 'artifact' && ARTIFACT_PROMPT, toolsOn() && TOOL_PROMPT].filter(Boolean).join('\n\n');
+  let system = [settings.system, project && projectContext(project), chat.kind === 'artifact' && ARTIFACT_PROMPT, toolsOn() && TOOL_PROMPT, toolsOn() && inSandbox() && SANDBOX_PROMPT].filter(Boolean).join('\n\n');
   const reply = { role: 'assistant', content: '', model, provider: providerId };
   chat.messages.push(reply);
   chat.updated = Date.now();
@@ -1046,7 +1046,26 @@ async function generate(chat, { search = false } = {}) {
   return reply;
 }
 let packages = null;
-const toolsOn = () => settings.toolsOn && toolsAvailable() && !!settings.toolsFolder;
+const inSandbox = () => settings.toolsWhere === 'sandbox' && sandboxConnected(settings);
+const toolsOn = () => settings.toolsOn && toolsAvailable() && (inSandbox() || !!settings.toolsFolder);
+async function runInSandbox(call) {
+  const invoke = window.__TAURI__.core.invoke;
+  const perms = settings.packages?.sandbox?.perms || {};
+  const workspace = perms.workspace && settings.toolsFolder ? settings.toolsFolder : null;
+  let result;
+  if (call.tool === 'run_command') result = await invoke('sbx_run', { command: String(call.command || ''), network: !!perms.network, workspace });
+  else result = await runTool(await invoke('sbx_work', { workspace }), call);
+  if (workspace && (call.tool === 'run_command' || call.tool === 'write_file')) {
+    const ch = JSON.parse(await invoke('sbx_changes'));
+    if (hasChanges(ch)) {
+      const ok = await askBar(`The sandbox changed your workspace copy (${describeChanges(ch)}). Apply to your real folder?`, 'Apply', 'Do not apply');
+      await invoke('sbx_resolve', { approve: ok });
+      result += ok ? '\n[The user approved the file changes and they were applied to the real workspace folder.]'
+        : '\n[The user did not approve the file changes. They were undone in the sandbox.]';
+    }
+  }
+  return result;
+}
 let toolBusy = false;
 async function toolStep(chat, reply) {
   const [call] = findCalls(reply.content);
@@ -1065,8 +1084,7 @@ async function toolStepInner(chat, call) {
     if (ask) allowed = await askBar(`${isRisky(call) ? 'Careful: ' : ''}Allow this? ${describe(call).slice(0, 140)}`, 'Allow', 'Deny');
     if (!allowed) result = 'The user denied this action.';
     else {
-      if (settings.toolsWhere === 'sandbox' && sandboxConnected(settings)) result = 'Error: The sandbox engine is not available in this version yet.';
-      else try { result = await runTool(settings.toolsFolder, call); }
+      try { result = inSandbox() ? await runInSandbox(call) : await runTool(settings.toolsFolder, call); }
       catch (e) { result = `Error: ${e?.message || e}`; }
     }
   }

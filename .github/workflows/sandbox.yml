@@ -1,0 +1,70 @@
+name: Sandbox package
+
+# Builds the KHAN Sandbox package (a small Linux system) and lists it in packages.json.
+# Run it by hand: Actions > Sandbox package > Run workflow.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Package version
+        default: "1.0.0"
+
+permissions:
+  contents: write
+
+jobs:
+  linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the Linux system
+        run: |
+          set -e
+          docker run --name khan-sbx --platform linux/amd64 alpine:3.20 sh -c \
+            "apk add --no-cache bash coreutils findutils grep sed gawk tar git curl ca-certificates python3 py3-pip nodejs npm bubblewrap"
+          docker export khan-sbx | gzip -9 > khan-sandbox-linux-x64.tar.gz
+          ls -lh khan-sandbox-linux-x64.tar.gz
+
+      - name: Smoke test (same way the app starts it)
+        run: |
+          set -e
+          mkdir -p /tmp/root /tmp/work
+          tar -xzf khan-sandbox-linux-x64.tar.gz -C /tmp/root
+          R=/tmp/root
+          test -x $R/lib/ld-musl-x86_64.so.1
+          $R/lib/ld-musl-x86_64.so.1 --library-path $R/lib:$R/usr/lib $R/usr/bin/bwrap \
+            --unshare-all --die-with-parent --new-session \
+            --ro-bind $R / --proc /proc --dev /dev --tmpfs /tmp --bind /tmp/work /work --chdir /work \
+            --setenv HOME /work --setenv PATH /usr/local/bin:/usr/bin:/bin \
+            /bin/sh -c 'echo hello > a.txt; cat a.txt; python3 --version; node --version; git --version; (curl -sS -m 5 https://example.com >/dev/null 2>&1 && echo NETWORK-OPEN) || echo network-closed'
+          test -f /tmp/work/a.txt
+
+      - name: Publish and list the package
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -e
+          TAG="sandbox-v$VERSION"
+          gh release view "$TAG" >/dev/null 2>&1 && gh release delete "$TAG" --yes --cleanup-tag || true
+          gh release create "$TAG" khan-sandbox-linux-x64.tar.gz --title "KHAN Sandbox $VERSION" \
+            --notes "Optional add-on for KHAN Chat desktop. Download it in Settings, Packages (Linux for now)."
+          SHA=$(sha256sum khan-sandbox-linux-x64.tar.gz | cut -d' ' -f1)
+          SIZE=$(stat -c %s khan-sandbox-linux-x64.tar.gz)
+          python3 - <<PY
+          import json
+          d = json.load(open('packages.json'))
+          p = next(x for x in d['packages'] if x['id'] == 'sandbox')
+          p.pop('status', None)
+          p['version'] = '$VERSION'
+          p['description'] = "A small isolated Linux environment (bash, git, python, node) where the assistant can run commands without touching your computer. Network and your files stay off unless you allow them. Linux only for now."
+          p['assets'] = {'linux': {'url': 'https://github.com/${{ github.repository }}/releases/download/$TAG/khan-sandbox-linux-x64.tar.gz', 'sha256': '$SHA', 'size': $SIZE}}
+          json.dump(d, open('packages.json', 'w'), indent=2)
+          PY
+          git config user.name "Safdar Munir"
+          git config user.email "safdarmunir00001@gmail.com"
+          git add packages.json
+          git commit -m "List KHAN Sandbox $VERSION in packages.json"
+          git pull --rebase origin main
+          git push origin HEAD:main

@@ -86,23 +86,26 @@ jobs:
           ls -lh stage stage/vm stage/qemu | head -40
       - name: QEMU diagnostics
         continue-on-error: true
-        timeout-minutes: 4
+        timeout-minutes: 5
         shell: pwsh
         run: |
-          function Try-Run($exe, $argList) {
-            $o = "$env:RUNNER_TEMP\o.txt"; $e = "$env:RUNNER_TEMP\e.txt"
-            $p = Start-Process -FilePath $exe -ArgumentList $argList -RedirectStandardOutput $o -RedirectStandardError $e -NoNewWindow -PassThru
-            if (-not $p.WaitForExit(20000)) { $p.Kill(); "HUNG: $exe $argList" } else { "exit $($p.ExitCode): $exe $argList" }
-            Get-Content $o, $e -ErrorAction SilentlyContinue | Select-Object -First 8
+          $dir = "$PWD\stage\qemu"
+          foreach ($exe in @("qemu-img.exe", "qemu-system-x86_64.exe")) {
+            Write-Host "--- $exe --version"
+            $p = Start-Process -FilePath "$dir\$exe" -ArgumentList "--version" -RedirectStandardOutput "$env:RUNNER_TEMP\o.txt" -RedirectStandardError "$env:RUNNER_TEMP\e.txt" -NoNewWindow -PassThru
+            Start-Sleep -Seconds 15
+            if ($p.HasExited) { "exit $($p.ExitCode)"; Get-Content "$env:RUNNER_TEMP\o.txt" | Select-Object -First 3 }
+            else {
+              "STILL RUNNING after 15 s; threads: $($p.Threads.Count); modules: $($p.Modules.Count)"
+              $p.Modules | Select-Object -Last 6 | ForEach-Object { $_.FileName }
+              $p.Threads | Select-Object -First 4 | ForEach-Object { "thread $($_.Id) state $($_.ThreadState) wait $($_.WaitReason)" }
+              $p.Kill()
+            }
+            Get-Content "$env:RUNNER_TEMP\e.txt" -ErrorAction SilentlyContinue | Select-Object -First 5
           }
-          Write-Host "--- original install"
-          Try-Run "C:\Program Files\qemu\qemu-system-x86_64.exe" "--version"
-          Write-Host "--- staged copy"
-          Try-Run "$PWD\stage\qemu\qemu-system-x86_64.exe" "--version"
-          Write-Host "--- staged, machine help"
-          Try-Run "$PWD\stage\qemu\qemu-system-x86_64.exe" "-L share -machine help"
-          Write-Host "--- original dll count: $((Get-ChildItem 'C:\Program Files\qemu' -Filter *.dll).Count), staged: $((Get-ChildItem stage\qemu -Filter *.dll).Count)"
-          Get-ChildItem 'C:\Program Files\qemu' -Directory | Select-Object -ExpandProperty Name
+          Write-Host "--- via cmd with stdin closed"
+          cmd /c "`"$dir\qemu-system-x86_64.exe`" --version < NUL > $env:RUNNER_TEMP\c.txt 2>&1"
+          Get-Content "$env:RUNNER_TEMP\c.txt" -ErrorAction SilentlyContinue | Select-Object -First 3
       - name: Boot test
         timeout-minutes: 15
         run: |

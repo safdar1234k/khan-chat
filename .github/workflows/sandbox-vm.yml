@@ -89,7 +89,7 @@ jobs:
         timeout-minutes: 5
         shell: pwsh
         run: |
-          $dir = "$PWD\stage\qemu"
+          $dir = "C:\Program Files\qemu"
           foreach ($exe in @("qemu-img.exe", "qemu-system-x86_64.exe")) {
             Write-Host "--- $exe --version"
             $p = Start-Process -FilePath "$dir\$exe" -ArgumentList "--version" -RedirectStandardOutput "$env:RUNNER_TEMP\o.txt" -RedirectStandardError "$env:RUNNER_TEMP\e.txt" -NoNewWindow -PassThru

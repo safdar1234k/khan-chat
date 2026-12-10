@@ -47,8 +47,9 @@ code, out, err = run('sleep 1; echo slept'); assert code == 0 and 'slept' in out
 buf = io.BytesIO()
 with tarfile.open(fileobj=buf, mode='w:gz') as t:
     d = b'from host'; i = tarfile.TarInfo('in.txt'); i.size = len(d); t.addfile(i, io.BytesIO(d))
-s.sendall(b'PUT %d\n' % len(buf.getvalue()) + buf.getvalue()); assert read_line(s) == 'OK'
-code, out, err = run('cat in.txt; echo made-in-vm > out.txt'); assert 'from host' in out, out
+s.sendall(b'PUT %d\n' % len(buf.getvalue()) + buf.getvalue()); r = read_line(s); print('PUT ->', r, 'bytes sent', len(buf.getvalue())); assert r == 'OK', r
+print(run('pwd; ls -la /work; ls -la /tmp'))
+code, out, err = run('cat in.txt; echo made-in-vm > out.txt'); assert 'from host' in out, (out, err)
 s.sendall(b'GET\n'); head = read_line(s).split(); assert head[0] == 'DAT'
 with tarfile.open(fileobj=io.BytesIO(read_n(s, int(head[1]))), mode='r:gz') as t:
     names = [m.name for m in t.getmembers()]; print('files back:', names); assert any(n.endswith('out.txt') for n in names)

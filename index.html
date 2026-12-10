@@ -9,7 +9,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/icon-192.png">
-  <link rel="stylesheet" href="styles.css?v=20">
+  <link rel="stylesheet" href="styles.css?v=21">
 </head>
 <body>
   <aside>
@@ -124,6 +124,7 @@
       <button type="button" data-tab="themes">Themes</button>
       <button type="button" data-tab="personalization">Personalization</button>
       <button type="button" data-tab="usage">Usage</button>
+      <button type="button" data-tab="packages">Packages</button>
       <button type="button" data-tab="download" id="tab-download">Download</button>
       <button type="button" data-tab="update" id="tab-update" hidden>Update</button>
       <button type="button" data-tab="feedback">Feedback</button>
@@ -154,6 +155,11 @@
         <p class="hint">KHAN Chat does not know current prices. Type the price per 1 million tokens from your provider's pricing page. OpenRouter prices fill in by themselves.</p>
         <div id="usage-prices"></div>
         <div class="row"><button type="button" id="clear-usage">Clear usage history</button></div>
+      </div>
+      <div class="panel" data-panel="packages">
+        <h1>Packages</h1>
+        <p class="hint">Optional add-ons. They are not part of the installer: you download one here, then add it to KHAN Chat.</p>
+        <div id="pkg-list">Loading…</div>
       </div>
       <div class="panel" data-panel="download">
         <h1>Download</h1>
@@ -204,6 +210,7 @@
         <div id="tools-box">
           <label class="check"><input type="checkbox" id="tools-on"> Let the assistant use files and commands</label>
           <label>Workspace folder<span class="row"><input id="tools-folder" placeholder="Example: C:\Users\you\projects\my-app" autocomplete="off" spellcheck="false"><button type="button" id="tools-browse">Browse…</button></span></label>
+          <label>Run commands in<select id="tools-where"><option value="host">My computer (folder limit and permission below)</option><option value="sandbox">KHAN Sandbox (needs the sandbox package, see Settings, Packages)</option></select></label>
           <label>Permission<select id="tools-mode"><option value="manual">Manual: ask before every action</option><option value="auto">Auto: run without asking (risky commands still ask)</option></select></label>
         </div>
         <h3>Your profile</h3>
@@ -213,6 +220,11 @@
       </div>
     </div>
   </section>
+  <dialog id="pkg-dialog">
+    <h2 id="pkg-title"></h2>
+    <div id="pkg-body"></div>
+    <div class="row end" id="pkg-actions"></div>
+  </dialog>
   <dialog id="pj-dialog">
     <h2 id="pj-title"></h2>
     <div id="pj-body"></div>
@@ -228,6 +240,6 @@
     </form>
   </dialog>
   <div id="toast" role="status" hidden></div>
-  <script type="module" src="js/app.js?v=20"></script>
+  <script type="module" src="js/app.js?v=21"></script>
 </body>
 </html>

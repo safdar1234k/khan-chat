@@ -1,0 +1,13 @@
+{
+  "packages": [
+    {
+      "id": "sandbox",
+      "name": "KHAN Sandbox",
+      "kind": "sandbox",
+      "description": "A small isolated Linux environment where the assistant can run commands without touching your computer. Network and your files stay off unless you allow them.",
+      "status": "soon",
+      "version": "",
+      "assets": {}
+    }
+  ]
+}

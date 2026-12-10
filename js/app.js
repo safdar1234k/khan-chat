@@ -1,7 +1,8 @@
+import { initPackages, sandboxConnected } from './packages.js';
 import { TOOL_PROMPT, TOOL_NAMES, MAX_STEPS, toolsAvailable, findCalls, isRisky, describe, runTool, stripTool, toolLabel, toolText } from './tools.js';
-import * as db from './db.js?v=20';
-import { PROVIDERS, listModels, streamChat, supportsEffort, generateImage, isImageModel, IMAGE_ORDER, IMAGE_DEFAULTS, NATIVE_SEARCH, webSearch, isChatListed, byNewest } from './providers.js?v=20';
-import { estimateTokens, fmtTokens, fmtCost, priceKey, priceFor, costOf, summarize, chartSVG } from './usage.js?v=20';
+import * as db from './db.js?v=21';
+import { PROVIDERS, listModels, streamChat, supportsEffort, generateImage, isImageModel, IMAGE_ORDER, IMAGE_DEFAULTS, NATIVE_SEARCH, webSearch, isChatListed, byNewest } from './providers.js?v=21';
+import { estimateTokens, fmtTokens, fmtCost, priceKey, priceFor, costOf, summarize, chartSVG } from './usage.js?v=21';
 import { render } from './markdown.js';
 
 const $ = id => document.getElementById(id);
@@ -11,7 +12,7 @@ const el = (tag, props = {}, ...children) => {
   return node;
 };
 
-let settings = { provider: 'openrouter', models: {}, modelLists: {}, keys: {}, system: '', temperature: '', maxTokens: '', theme: 'auto', profile: null, customModels: {}, reasoningModels: {}, effort: 'medium', mode: 'manual', voice: '', speechLang: '', prices: {}, listPrices: {}, imageModel: 'auto', imagePrices: {}, searchKey: '', updateMode: 'ask', toolsOn: false, toolsFolder: '', toolsMode: 'manual' };
+let settings = { provider: 'openrouter', models: {}, modelLists: {}, keys: {}, system: '', temperature: '', maxTokens: '', theme: 'auto', profile: null, customModels: {}, reasoningModels: {}, effort: 'medium', mode: 'manual', voice: '', speechLang: '', prices: {}, listPrices: {}, imageModel: 'auto', imagePrices: {}, searchKey: '', updateMode: 'ask', toolsOn: false, toolsFolder: '', toolsMode: 'manual', toolsWhere: 'host', packages: {} };
 let chats = [];
 let current = null;   // null means an unsaved new chat
 let temporary = false;   // true while a temporary chat is open or about to start
@@ -1044,6 +1045,7 @@ async function generate(chat, { search = false } = {}) {
   if (!reply.error && current === chat && toolsOn()) await toolStep(chat, reply);
   return reply;
 }
+let packages = null;
 const toolsOn = () => settings.toolsOn && toolsAvailable() && !!settings.toolsFolder;
 let toolBusy = false;
 async function toolStep(chat, reply) {
@@ -1063,7 +1065,8 @@ async function toolStepInner(chat, call) {
     if (ask) allowed = await askBar(`${isRisky(call) ? 'Careful: ' : ''}Allow this? ${describe(call).slice(0, 140)}`, 'Allow', 'Deny');
     if (!allowed) result = 'The user denied this action.';
     else {
-      try { result = await runTool(settings.toolsFolder, call); }
+      if (settings.toolsWhere === 'sandbox' && sandboxConnected(settings)) result = 'Error: The sandbox engine is not available in this version yet.';
+      else try { result = await runTool(settings.toolsFolder, call); }
       catch (e) { result = `Error: ${e?.message || e}`; }
     }
   }
@@ -1132,7 +1135,7 @@ async function edit(index) {
 
 /* ---------- settings page ---------- */
 const THEMES = { auto: 'Match device', light: 'Light', dark: 'Dark', ocean: 'Ocean', forest: 'Forest', sunset: 'Sunset', purple: 'Purple' };
-const TABS = ['models', 'themes', 'personalization', 'usage', 'download', 'update', 'feedback'];
+const TABS = ['models', 'themes', 'personalization', 'usage', 'packages', 'download', 'update', 'feedback'];
 
 function renderThemes() {
   $('themes').replaceChildren(...Object.entries(THEMES).map(([id, name]) => {
@@ -1195,7 +1198,9 @@ function fillSettings() {
   $('system').value = settings.system;
   $('search-key').value = settings.searchKey || '';
   $('tools-on').checked = !!settings.toolsOn; $('tools-folder').value = settings.toolsFolder || ''; $('tools-mode').value = settings.toolsMode || 'manual';
-  for (const id of ['tools-on', 'tools-folder', 'tools-mode', 'tools-browse']) $(id).disabled = !toolsAvailable();
+  $('tools-where').value = settings.toolsWhere === 'sandbox' && sandboxConnected(settings) ? 'sandbox' : 'host';
+  $('tools-where').querySelector('[value=sandbox]').disabled = !sandboxConnected(settings);
+  for (const id of ['tools-on', 'tools-folder', 'tools-mode', 'tools-browse', 'tools-where']) $(id).disabled = !toolsAvailable();
   $('tools-note').textContent = toolsAvailable() ? 'The assistant can read and write files and run commands, only inside the folder you choose. In Manual it asks before every action.' : 'Only available in the desktop app. Download it from Settings → Download.';
   $('temperature').value = settings.temperature;
   $('max-tokens').value = settings.maxTokens;
@@ -1224,6 +1229,7 @@ function route() {
   for (const panel of page.querySelectorAll('[data-panel]')) panel.hidden = panel.dataset.panel !== tab;
   if (tab === 'usage') renderUsage();
   if (tab === 'download') renderDownload();
+  if (tab === 'packages') packages?.show();
   if (tab === 'update') renderUpdate();
 }
 
@@ -1921,6 +1927,8 @@ async function init() {
       settings.toolsFolder = dir; $('tools-folder').value = dir; await persist(); toast('Saved');
     } catch (e) { toast(`Could not open the folder picker. Type the path instead. ${e?.message || ''}`); }
   };
+  $('tools-where').onchange = async e => { settings.toolsWhere = e.target.value; await persist(); };
+  packages = initPackages({ getSettings: () => settings, persist, toast, onChange: fillSettings });
   $('tools-mode').onchange = async e => { settings.toolsMode = e.target.value; await persist(); };
   wireUpdates();
   if ('serviceWorker' in navigator && !window.__TAURI__) navigator.serviceWorker.register('./sw.js');

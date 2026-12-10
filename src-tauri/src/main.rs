@@ -1,6 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use std::io::Read;
+use std::io::{Read, Write};
+use sha2::{Digest, Sha256};
+use tauri::{Emitter, Manager};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -107,12 +109,110 @@ fn ws_run(root: String, command: String) -> Result<String, String> {
     Ok(clip(text))
 }
 
+// ---------- Packages (optional add-ons the user downloads in Settings > Packages) ----------
+
+fn pkg_dir(app: &tauri::AppHandle, id: &str) -> Result<PathBuf, String> {
+    if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        return Err("That package name is not allowed.".into());
+    }
+    let base = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    Ok(base.join("packages").join(id))
+}
+
+/// Moves a finished, checked file into place and records what is installed.
+fn pkg_finish(dir: &Path, part: &Path, version: &str, hash: &str) -> Result<String, String> {
+    let size = std::fs::metadata(part).map_err(|e| e.to_string())?.len();
+    let target = dir.join("package.bin");
+    let _ = std::fs::remove_file(&target);
+    std::fs::rename(part, &target).map_err(|e| e.to_string())?;
+    let manifest = serde_json::json!({ "version": version, "sha256": hash, "size": size });
+    std::fs::write(dir.join("manifest.json"), manifest.to_string()).map_err(|e| e.to_string())?;
+    Ok(version.to_string())
+}
+
+#[tauri::command]
+async fn pkg_install(app: tauri::AppHandle, id: String, version: String, url: String, sha256: String) -> Result<String, String> {
+    if !url.starts_with("https://") { return Err("Packages must come from an https address.".into()); }
+    let dir = pkg_dir(&app, &id)?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let part = dir.join("download.part");
+    let mut res = tauri_plugin_http::reqwest::get(&url).await.map_err(|e| format!("Could not download: {e}"))?;
+    if !res.status().is_success() { return Err(format!("The download failed (status {}).", res.status().as_u16())); }
+    let total = res.content_length().unwrap_or(0);
+    let mut file = std::fs::File::create(&part).map_err(|e| e.to_string())?;
+    let mut hasher = Sha256::new();
+    let (mut done, mut last) = (0u64, 0u64);
+    while let Some(chunk) = res.chunk().await.map_err(|e| format!("The download was interrupted: {e}"))? {
+        hasher.update(&chunk);
+        file.write_all(&chunk).map_err(|e| e.to_string())?;
+        done += chunk.len() as u64;
+        if done - last > 524_288 {
+            last = done;
+            let _ = app.emit("pkg-progress", serde_json::json!({ "id": id, "done": done, "total": total }));
+        }
+    }
+    drop(file);
+    let got = format!("{:x}", hasher.finalize());
+    if !sha256.eq_ignore_ascii_case(&got) {
+        let _ = std::fs::remove_file(&part);
+        return Err("The downloaded file does not match its checksum, so it was not installed.".into());
+    }
+    pkg_finish(&dir, &part, &version, &got)
+}
+
+#[tauri::command]
+fn pkg_import(app: tauri::AppHandle, id: String, version: String, path: String, sha256: String) -> Result<String, String> {
+    let dir = pkg_dir(&app, &id)?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let part = dir.join("download.part");
+    let mut src = std::fs::File::open(&path).map_err(|e| e.to_string())?;
+    let mut out = std::fs::File::create(&part).map_err(|e| e.to_string())?;
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; 1 << 20];
+    loop {
+        let n = src.read(&mut buf).map_err(|e| e.to_string())?;
+        if n == 0 { break; }
+        hasher.update(&buf[..n]);
+        out.write_all(&buf[..n]).map_err(|e| e.to_string())?;
+    }
+    drop(out);
+    let got = format!("{:x}", hasher.finalize());
+    if !sha256.eq_ignore_ascii_case(&got) {
+        let _ = std::fs::remove_file(&part);
+        return Err("That file does not match the package checksum, so it was not installed.".into());
+    }
+    pkg_finish(&dir, &part, &version, &got)
+}
+
+/// Returns a JSON text: { "<id>": { version, size } } for every installed package.
+#[tauri::command]
+fn pkg_list(app: tauri::AppHandle) -> Result<String, String> {
+    let base = app.path().app_data_dir().map_err(|e| e.to_string())?.join("packages");
+    let mut all = serde_json::Map::new();
+    if let Ok(rows) = std::fs::read_dir(&base) {
+        for row in rows.flatten() {
+            let id = row.file_name().to_string_lossy().to_string();
+            if let Ok(text) = std::fs::read_to_string(row.path().join("manifest.json")) {
+                if let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) { all.insert(id, v); }
+            }
+        }
+    }
+    Ok(serde_json::Value::Object(all).to_string())
+}
+
+#[tauri::command]
+fn pkg_remove(app: tauri::AppHandle, id: String) -> Result<(), String> {
+    let dir = pkg_dir(&app, &id)?;
+    if dir.exists() { std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?; }
+    Ok(())
+}
+
 fn main() {
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_http::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![ws_list, ws_read, ws_write, ws_run]);
+        .invoke_handler(tauri::generate_handler![ws_list, ws_read, ws_write, ws_run, pkg_install, pkg_import, pkg_list, pkg_remove]);
 
     #[cfg(feature = "updater")]
     let builder = builder

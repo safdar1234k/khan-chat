@@ -348,3 +348,10 @@ article.tool .who { font-size:12px; opacity:.7; }
 .plate .icon-copy { position:absolute; right:8px; top:50%; transform:translateY(-50%); border:0; background:none; color:var(--muted); padding:5px; border-radius:6px; cursor:pointer; display:flex; }
 .plate.multi .icon-copy { top:8px; transform:none; }
 .plate .icon-copy:hover { color:var(--text); background:var(--bubble); }
+
+.pkg-card { border:1px solid var(--line); border-radius:12px; padding:14px 16px; margin:12px 0; }
+.pkg-card h3 { margin:0 0 6px; }
+.pkg-card p { margin:6px 0; }
+.pkg-card .row { gap:8px; flex-wrap:wrap; align-items:center; margin-top:10px; }
+.pkg-card progress { width:200px; }
+.badge { color:#2e9e5b; font-weight:600; font-size:14px; }

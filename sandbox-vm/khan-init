@@ -33,9 +33,16 @@ while read -r cmd arg; do
     PUT)
       head -c "$arg" > /tmp/put.tgz
       cd /
-      rm -rf /work; mkdir -p /work
-      if tar -xzf /tmp/put.tgz -C /work 2>/tmp/err; then echo OK; else echo "ERR $(tr '\n' ' ' < /tmp/err)"; fi
-      rm -f /tmp/put.tgz ;;
+      rm -rf /tmp/in; mkdir -p /tmp/in
+      if tar -xzf /tmp/put.tgz -C /tmp/in 2>/tmp/err; then
+        mkdir -p /work
+        find /work -mindepth 1 -delete 2>/dev/null
+        cp -a /tmp/in/. /work/ 2>/tmp/err
+        echo OK
+      else
+        echo "ERR $(tr '\n' ' ' < /tmp/err) [$(ls -ld /tmp /tmp/in /work 2>&1 | tr '\n' ' ')]"
+      fi
+      rm -rf /tmp/put.tgz /tmp/in ;;
     GET)
       cd /
       tar -czf /tmp/get.tgz -C /work .

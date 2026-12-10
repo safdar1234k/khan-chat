@@ -86,16 +86,23 @@ jobs:
           ls -lh stage stage/vm stage/qemu | head -40
       - name: QEMU diagnostics
         continue-on-error: true
-        timeout-minutes: 3
+        timeout-minutes: 4
+        shell: pwsh
         run: |
-          cd stage/qemu
-          ./qemu-system-x86_64.exe --version || echo "version failed: $?"
-          ./qemu-system-x86_64.exe -accel help || true
-          nohup ./qemu-system-x86_64.exe -L share -machine q35,accel=tcg -display none -chardev socket,id=a,host=127.0.0.1,port=45999,server=on,wait=off -serial chardev:a -nic none > ../diag.out 2>&1 < /dev/null &
-          sleep 8
-          netstat -ano | grep 45999 || echo "port 45999 not listening"
-          cat ../diag.out
-          taskkill //F //IM qemu-system-x86_64.exe || true
+          function Try-Run($exe, $argList) {
+            $o = "$env:RUNNER_TEMP\o.txt"; $e = "$env:RUNNER_TEMP\e.txt"
+            $p = Start-Process -FilePath $exe -ArgumentList $argList -RedirectStandardOutput $o -RedirectStandardError $e -NoNewWindow -PassThru
+            if (-not $p.WaitForExit(20000)) { $p.Kill(); "HUNG: $exe $argList" } else { "exit $($p.ExitCode): $exe $argList" }
+            Get-Content $o, $e -ErrorAction SilentlyContinue | Select-Object -First 8
+          }
+          Write-Host "--- original install"
+          Try-Run "C:\Program Files\qemu\qemu-system-x86_64.exe" "--version"
+          Write-Host "--- staged copy"
+          Try-Run "$PWD\stage\qemu\qemu-system-x86_64.exe" "--version"
+          Write-Host "--- staged, machine help"
+          Try-Run "$PWD\stage\qemu\qemu-system-x86_64.exe" "-L share -machine help"
+          Write-Host "--- original dll count: $((Get-ChildItem 'C:\Program Files\qemu' -Filter *.dll).Count), staged: $((Get-ChildItem stage\qemu -Filter *.dll).Count)"
+          Get-ChildItem 'C:\Program Files\qemu' -Directory | Select-Object -ExpandProperty Name
       - name: Boot test
         timeout-minutes: 15
         run: |

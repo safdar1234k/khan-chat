@@ -1,0 +1,46 @@
+#!/bin/sh
+# KHAN Sandbox guest: starts as the first program in the virtual machine and answers commands from the app.
+# Talks over the first serial port (/dev/ttyS0). Messages are one text line, optionally followed by raw bytes:
+#   RUN <n>      then n bytes of shell script   -> RES <exit> <outbytes> <errbytes>   then out bytes, err bytes
+#   PUT <n>      then n bytes of .tar.gz        -> OK   (replaces /work)
+#   GET                                          -> DAT <n>   then n bytes of .tar.gz of /work
+#   BYE                                          -> powers off
+export PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin HOME=/work TERM=dumb LANG=C.UTF-8
+mount -t proc proc /proc
+mount -t sysfs sys /sys
+mount -t devtmpfs dev /dev 2>/dev/null
+mkdir -p /dev/pts /tmp /work
+mount -t tmpfs tmpfs /tmp
+for m in virtio_net e1000 af_packet; do modprobe $m 2>/dev/null; done
+ip link set lo up
+if grep -q khan_net=1 /proc/cmdline; then
+  ip link set eth0 up 2>/dev/null
+  udhcpc -i eth0 -q -n -t 5 >/dev/null 2>&1
+  echo "nameserver 10.0.2.3" > /etc/resolv.conf
+fi
+exec </dev/ttyS0 >/dev/ttyS0 2>/dev/null
+stty raw -echo
+echo READY
+while read -r cmd arg; do
+  case "$cmd" in
+    RUN)
+      head -c "$arg" > /tmp/cmd.sh
+      cd /work
+      timeout 60 sh /tmp/cmd.sh </dev/null >/tmp/out 2>/tmp/err
+      code=$?
+      echo "RES $code $(wc -c < /tmp/out) $(wc -c < /tmp/err)"
+      cat /tmp/out /tmp/err ;;
+    PUT)
+      head -c "$arg" > /tmp/put.tgz
+      rm -rf /work; mkdir -p /work
+      tar -xzf /tmp/put.tgz -C /work 2>/tmp/err
+      rm -f /tmp/put.tgz
+      echo OK ;;
+    GET)
+      tar -czf /tmp/get.tgz -C /work .
+      echo "DAT $(wc -c < /tmp/get.tgz)"
+      cat /tmp/get.tgz; rm -f /tmp/get.tgz ;;
+    BYE) poweroff -f ;;
+  esac
+done
+poweroff -f

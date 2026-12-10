@@ -1,0 +1,50 @@
+name: Sandbox VM image
+
+# Builds the Linux image used by the Windows and Mac sandbox (runs inside QEMU) and boots it to prove it works.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the guest Linux
+        run: |
+          set -e
+          docker run --name khan-vm --platform linux/amd64 alpine:3.20 sh -c '
+            apk add --no-cache alpine-base linux-virt mkinitfs e2fsprogs bash coreutils findutils grep sed gawk tar git curl ca-certificates python3 py3-pip nodejs npm
+            echo "features=\"base ext4 virtio\"" > /etc/mkinitfs/mkinitfs.conf
+            mkinitfs -o /boot/initramfs-khan $(ls /lib/modules)
+          '
+          docker cp sandbox-vm/khan-init khan-vm:/khan-init
+          mkdir -p out rootfs
+          docker cp khan-vm:/boot/vmlinuz-virt out/vmlinuz
+          docker cp khan-vm:/boot/initramfs-khan out/initramfs
+          docker export khan-vm | sudo tar -x -C rootfs --exclude=./boot/* 2>/dev/null || true
+          sudo chmod 755 rootfs/khan-init
+          USED=$(sudo du -sm rootfs | cut -f1)
+          truncate -s $((USED + 1500))M out/rootfs.img
+          sudo mkfs.ext4 -q -F -L khan -d rootfs out/rootfs.img
+          ls -lh out
+
+      - name: Boot test with QEMU
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq qemu-system-x86
+          python3 sandbox-vm/test_client.py qemu-system-x86_64 out/vmlinuz out/initramfs out/rootfs.img kvm:tcg
+
+      - name: Pack
+        run: |
+          cd out && mkdir vm && mv vmlinuz initramfs rootfs.img vm/
+          tar -czf ../khan-sandbox-vm-x86_64.tar.gz vm
+          ls -lh ../khan-sandbox-vm-x86_64.tar.gz
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: khan-sandbox-vm-x86_64
+          path: khan-sandbox-vm-x86_64.tar.gz
+          retention-days: 7

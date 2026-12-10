@@ -8,6 +8,12 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 mod sandbox;
+#[allow(dead_code)]
+mod vm;
+
+/// The sandbox's virtual machine on Windows and Mac (started on first use, stopped on exit or reset).
+static VM: std::sync::Mutex<Option<vm::Vm>> = std::sync::Mutex::new(None);
+fn stop_vm() { if let Ok(mut g) = VM.lock() { if let Some(mut v) = g.take() { v.stop(); } } }
 
 const MAX_OUT: usize = 20_000;
 
@@ -106,7 +112,7 @@ fn run_limited(cmd: &mut Command) -> Result<String, String> {
 }
 
 #[tauri::command]
-fn ws_run(root: String, command: String) -> Result<String, String> {
+async fn ws_run(root: String, command: String) -> Result<String, String> {
     inside(&root, "")?; // checks the folder exists (cmd.exe cannot start in a \\?\ path, so the typed path is used)
     #[cfg(windows)]
     let mut cmd = { let mut c = Command::new("cmd"); c.args(["/C", &command]); c };
@@ -209,6 +215,7 @@ fn pkg_list(app: tauri::AppHandle) -> Result<String, String> {
 
 #[tauri::command]
 fn pkg_remove(app: tauri::AppHandle, id: String) -> Result<(), String> {
+    if id == "sandbox" { stop_vm(); }
     let dir = pkg_dir(&app, &id)?;
     if dir.exists() { std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?; }
     Ok(())
@@ -223,7 +230,7 @@ fn sbx_paths(app: &tauri::AppHandle) -> Result<(PathBuf, PathBuf, PathBuf, PathB
 
 /// Unpacks the downloaded package so it can be used. Safe to run again.
 #[tauri::command]
-fn sbx_prepare(app: tauri::AppHandle, version: String) -> Result<String, String> {
+async fn sbx_prepare(app: tauri::AppHandle, version: String) -> Result<String, String> {
     let (root, _, _, _, dir) = sbx_paths(&app)?;
     let ready = root.join(".ready");
     if std::fs::read_to_string(&ready).map(|v| v == version).unwrap_or(false) { return Ok("ready".into()); }
@@ -269,10 +276,18 @@ fn sbx_work(app: tauri::AppHandle, workspace: Option<String>) -> Result<String, 
     Ok(sbx_sync(&app, &workspace)?.to_string_lossy().to_string())
 }
 
+fn outcome_text(code: i32, out: &[u8], err: &[u8]) -> String {
+    let (o, e) = (String::from_utf8_lossy(out), String::from_utf8_lossy(err));
+    let mut text = String::new();
+    if code == 124 || code == 137 { text.push_str("The command was stopped after 60 seconds.\n"); }
+    text.push_str(&format!("Exit code: {code}\n"));
+    if !o.is_empty() { text.push_str(&format!("Output:\n{o}\n")); }
+    if !e.is_empty() { text.push_str(&format!("Errors:\n{e}\n")); }
+    clip(text)
+}
+
 #[tauri::command]
-fn sbx_run(app: tauri::AppHandle, command: String, network: bool, workspace: Option<String>) -> Result<String, String> {
-    #[cfg(not(target_os = "linux"))]
-    { let _ = (&app, &command, network, &workspace); return Err("The sandbox runs on Linux for now. Windows and Mac are coming later.".into()); }
+async fn sbx_run(app: tauri::AppHandle, command: String, network: bool, workspace: Option<String>) -> Result<String, String> {
     #[cfg(target_os = "linux")]
     {
         let work = sbx_sync(&app, &workspace)?;
@@ -287,6 +302,23 @@ fn sbx_run(app: tauri::AppHandle, command: String, network: bool, workspace: Opt
             text.push_str("\nThis computer blocks the isolation the sandbox needs (unprivileged user namespaces). On Ubuntu 24.04 you can allow it with: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0");
         }
         Ok(text)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        // Windows and Mac: the commands run inside a small virtual machine. The work folder is copied in and back.
+        let work = sbx_sync(&app, &workspace)?;
+        let (root, _, _, _, _) = sbx_paths(&app)?;
+        let mut guard = VM.lock().map_err(|_| "The sandbox is busy.".to_string())?;
+        let restart = match guard.as_mut() { Some(v) => !v.alive() || v.network != network, None => true };
+        if restart {
+            if let Some(mut old) = guard.take() { old.stop(); }
+            *guard = Some(vm::Vm::start(&root, network)?);
+        }
+        let v = guard.as_mut().unwrap();
+        v.put_dir(&work)?;
+        let r = v.run(&command)?;
+        v.get_into(&work)?;
+        Ok(outcome_text(r.code, &r.out, &r.err))
     }
 }
 
@@ -308,6 +340,7 @@ fn sbx_resolve(app: tauri::AppHandle, approve: bool) -> Result<String, String> {
 
 #[tauri::command]
 fn sbx_reset(app: tauri::AppHandle) -> Result<(), String> {
+    stop_vm();
     let (_, work, baseline, marker, _) = sbx_paths(&app)?;
     let _ = std::fs::remove_dir_all(&work); let _ = std::fs::remove_file(&marker); let _ = std::fs::remove_file(&baseline);
     Ok(())
@@ -326,6 +359,9 @@ fn main() {
         .plugin(tauri_plugin_process::init());
 
     builder
-        .run(tauri::generate_context!())
-        .expect("error while running KHAN Chat");
+        .build(tauri::generate_context!())
+        .expect("error while building KHAN Chat")
+        .run(|_app, event| {
+            if let tauri::RunEvent::Exit = event { stop_vm(); }
+        });
 }

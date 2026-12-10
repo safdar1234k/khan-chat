@@ -4,10 +4,15 @@
       "id": "sandbox",
       "name": "KHAN Sandbox",
       "kind": "sandbox",
-      "description": "A small isolated Linux environment where the assistant can run commands without touching your computer. Network and your files stay off unless you allow them.",
-      "status": "soon",
-      "version": "",
-      "assets": {}
+      "description": "A small isolated Linux environment (bash, git, python, node) where the assistant can run commands without touching your computer. Network and your files stay off unless you allow them. Linux only for now.",
+      "version": "1.0.0",
+      "assets": {
+        "linux": {
+          "url": "https://github.com/safdar1234k/khan-chat/releases/download/sandbox-v1.0.0/khan-sandbox-linux-x64.tar.gz",
+          "sha256": "5903026cf54f781d89110ca32fd498740d6234146185ed93485800f92719b4d6",
+          "size": 53696916
+        }
+      }
     }
   ]
 }

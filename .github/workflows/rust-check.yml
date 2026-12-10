@@ -17,6 +17,8 @@ jobs:
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+      - name: Make app icons
+        run: npx --yes @tauri-apps/cli@2 icon icons/icon-512.png
       - name: Compile and test
         run: |
           mkdir -p dist

@@ -7,6 +7,7 @@
 #   BYE                                          -> powers off
 export PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin HOME=/work TERM=dumb LANG=C.UTF-8
 mount -t proc proc /proc
+mount -o remount,rw / 2>/dev/null
 mount -t sysfs sys /sys
 mount -t devtmpfs dev /dev 2>/dev/null
 mkdir -p /dev/pts /tmp /work

@@ -86,14 +86,18 @@ jobs:
           ls -lh stage stage/vm stage/qemu | head -40
       - name: QEMU diagnostics
         continue-on-error: true
+        timeout-minutes: 3
         run: |
           cd stage/qemu
           ./qemu-system-x86_64.exe --version || echo "version failed: $?"
-          ./qemu-system-x86_64.exe -L share -machine help | head -3 || true
-          ./qemu-system-x86_64.exe -L share -accel help || true
-          (timeout 15 ./qemu-system-x86_64.exe -L share -machine q35,accel=tcg -display none -chardev socket,id=a,host=127.0.0.1,port=45999,server=on,wait=off -serial chardev:a -nic none > ../diag.out 2>&1; echo "exit $?" >> ../diag.out) &
-          sleep 6; netstat -ano | grep 45999 || echo "port 45999 not listening"; sleep 10; cat ../diag.out
+          ./qemu-system-x86_64.exe -accel help || true
+          nohup ./qemu-system-x86_64.exe -L share -machine q35,accel=tcg -display none -chardev socket,id=a,host=127.0.0.1,port=45999,server=on,wait=off -serial chardev:a -nic none > ../diag.out 2>&1 < /dev/null &
+          sleep 8
+          netstat -ano | grep 45999 || echo "port 45999 not listening"
+          cat ../diag.out
+          taskkill //F //IM qemu-system-x86_64.exe || true
       - name: Boot test
+        timeout-minutes: 15
         run: |
           python sandbox-vm/test_client.py stage/qemu/qemu-system-x86_64.exe stage/vm/vmlinuz stage/vm/initramfs stage/vm/rootfs.img whpx:tcg stage/qemu/share
       - name: Pack
@@ -114,7 +118,7 @@ jobs:
         include:
           - runner: macos-15-intel
             name: mac-x64
-          - runner: macos-14
+          - runner: macos-latest
             name: mac-arm
     runs-on: ${{ matrix.runner }}
     steps:

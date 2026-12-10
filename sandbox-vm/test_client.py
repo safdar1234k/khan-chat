@@ -27,10 +27,15 @@ args = [qemu] + (['-L', share] if share else []) + ['-machine', f'q35,accel={acc
         '-nic', 'none']
 vm = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
 t0 = time.time(); s = None
-while time.time() - t0 < 240:
+while time.time() - t0 < 120:
     try: s = socket.create_connection(('127.0.0.1', port), timeout=5); break
     except OSError: time.sleep(1)
-if not s: print('could not connect', vm.poll(), vm.stderr.read()[:500] if vm.poll() is not None else ''); sys.exit(1)
+if not s:
+    print('could not connect; qemu exit code:', vm.poll())
+    if sys.platform == 'win32': subprocess.run(['netstat', '-ano'])
+    if vm.poll() is None: vm.kill()
+    print('qemu stderr:', vm.stderr.read()[:2000].decode(errors='replace'))
+    sys.exit(1)
 s.settimeout(240)
 line = ''
 while line != 'READY': line = read_line(s)

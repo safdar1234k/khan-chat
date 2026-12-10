@@ -1,16 +1,12 @@
-## KHAN Chat desktop 0.4.0
+## KHAN Chat desktop 0.5.0
 
 **New**
-- **Files and commands.** In Settings, Personalization, the assistant can now read and write files and run commands inside one folder you choose (use Browse to pick it). Manual asks before every action. Auto runs without asking, but still asks for risky commands.
-- **Image generation.** KHAN Chat picks an image model by itself, makes pictures when you ask for one, and shows which model made them. Models for images are listed first.
-- **Web search.** Built-in search for Claude, OpenAI, Gemini and xAI, or add a Tavily key for the others. Use /search to search for sure.
-- **Compare models** side by side, and an **Artifacts** page with live preview of pages and drawings the assistant builds.
-- **New sidebar** with Pinned and Recents, Search, Projects, Artifacts and Compare models.
-- **Feedback tab** to send ideas and problems.
-- **Gemini fixes.** Models that cannot chat are hidden, busy models are retried automatically, and thinking tokens are shown in usage.
-- **Temporary chats** are kept if you leave them without switching the mode off.
+- **KHAN Sandbox.** Open Settings, then Packages, to download the sandbox, then choose Add to KHAN Chat. The assistant can then run commands inside an isolated Linux (bash, git, Python, Node) instead of on your computer. Network access and your files stay off until you allow them, and any change it makes to your folder is shown to you for approval first. On Windows and Mac it runs in a small virtual machine, so it is a bigger download and starts a little slower.
+- **Run commands in.** In Personalization, Files and commands, choose between My computer and KHAN Sandbox.
+- **Clearer tool steps.** Each action the assistant takes shows as one line you can open to see the command and its output, with a copy button. A task with several steps is now one reply.
+- **Your messages on the right.** Your messages sit on the right so replies are easy to tell apart.
 
 **Notes**
-- Updates arrive inside the app from this version on (Settings, Update).
+- The sandbox runs for the first time on your computer in this version. If something does not work, use Settings, Feedback.
+- On Ubuntu 24.04 the Linux sandbox needs one system setting changed; the app shows the exact command if it is needed.
 - Installers are not signed by a publisher yet, so Windows may say "Windows protected your PC" (choose More info, then Run anyway) and on a Mac you right-click the app and choose Open the first time.
-- This app keeps its own chats and keys, separate from the website. Use Export and Import in Personalization to move them.

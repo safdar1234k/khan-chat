@@ -4,13 +4,28 @@
       "id": "sandbox",
       "name": "KHAN Sandbox",
       "kind": "sandbox",
-      "description": "A small isolated Linux environment (bash, git, python, node) where the assistant can run commands without touching your computer. Network and your files stay off unless you allow them. Linux only for now.",
+      "description": "A small isolated Linux environment (bash, git, python, node) where the assistant can run commands without touching your computer. Network and your files stay off unless you allow them. Windows and Mac packages run it inside a small virtual machine, so they are larger and start slower.",
       "version": "1.0.0",
       "assets": {
         "linux": {
           "url": "https://github.com/safdar1234k/khan-chat/releases/download/sandbox-v1.0.0/khan-sandbox-linux-x64.tar.gz",
           "sha256": "5903026cf54f781d89110ca32fd498740d6234146185ed93485800f92719b4d6",
           "size": 53696916
+        },
+        "windows": {
+          "url": "https://github.com/safdar1234k/khan-chat/releases/download/sandbox-v1.0.0/khan-sandbox-windows-x64.tar.gz",
+          "sha256": "3caafd2ce575ca7abb19e03993546c25d6a5e803f3fa946b6574a2a7cdc6929c",
+          "size": 217677605
+        },
+        "mac-x64": {
+          "url": "https://github.com/safdar1234k/khan-chat/releases/download/sandbox-v1.0.0/khan-sandbox-mac-x64.tar.gz",
+          "sha256": "54487e7094806c0dc084b7d2c3670a2b02fef60a3b58621671da63b28c66acf0",
+          "size": 159262286
+        },
+        "mac-arm": {
+          "url": "https://github.com/safdar1234k/khan-chat/releases/download/sandbox-v1.0.0/khan-sandbox-mac-arm.tar.gz",
+          "sha256": "2e0a6d67d618527539f1d113636de114638ddc06395ec50d0bb1944379e0f958",
+          "size": 158963116
         }
       }
     }

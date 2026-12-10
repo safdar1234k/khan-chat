@@ -32,10 +32,12 @@ while read -r cmd arg; do
       cat /tmp/out /tmp/err ;;
     PUT)
       head -c "$arg" > /tmp/put.tgz
+      cd /
       rm -rf /work; mkdir -p /work
       if tar -xzf /tmp/put.tgz -C /work 2>/tmp/err; then echo OK; else echo "ERR $(tr '\n' ' ' < /tmp/err)"; fi
       rm -f /tmp/put.tgz ;;
     GET)
+      cd /
       tar -czf /tmp/get.tgz -C /work .
       echo "DAT $(wc -c < /tmp/get.tgz)"
       cat /tmp/get.tgz; rm -f /tmp/get.tgz ;;

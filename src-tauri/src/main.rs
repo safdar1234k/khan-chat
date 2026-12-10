@@ -233,6 +233,10 @@ fn sbx_prepare(app: tauri::AppHandle, version: String) -> Result<String, String>
     let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(file));
     archive.set_preserve_permissions(true);
     archive.unpack(&root).map_err(|e| format!("Could not unpack the sandbox: {e}"))?;
+    // The jail mounts onto these places, so they must already exist in the read-only system.
+    for d in ["work", "tmp", "proc", "dev", "etc"] { let _ = std::fs::create_dir_all(root.join(d)); }
+    let resolv = root.join("etc/resolv.conf");
+    if !resolv.exists() { let _ = std::fs::write(&resolv, ""); }
     std::fs::write(&ready, version).map_err(|e| e.to_string())?;
     Ok("ready".into())
 }

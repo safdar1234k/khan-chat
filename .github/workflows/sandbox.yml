@@ -31,6 +31,9 @@ jobs:
           set -e
           mkdir -p /tmp/root /tmp/work
           tar -xzf khan-sandbox-linux-x64.tar.gz -C /tmp/root
+          # the app creates these mount points when it unpacks the package
+          mkdir -p /tmp/root/work /tmp/root/tmp /tmp/root/proc /tmp/root/dev /tmp/root/etc
+          [ -e /tmp/root/etc/resolv.conf ] || : > /tmp/root/etc/resolv.conf
           R=/tmp/root
           test -x $R/lib/ld-musl-x86_64.so.1
           $R/lib/ld-musl-x86_64.so.1 --library-path $R/lib:$R/usr/lib $R/usr/bin/bwrap \

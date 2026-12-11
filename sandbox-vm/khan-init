@@ -27,7 +27,7 @@ while read -r cmd arg; do
     RUN)
       head -c "$arg" > /tmp/cmd.sh
       cd /work
-      timeout 60 sh /tmp/cmd.sh </dev/null >/tmp/out 2>/tmp/err
+      timeout 90 sh /tmp/cmd.sh </dev/null >/tmp/out 2>/tmp/err
       code=$?
       echo "RES $code $(wc -c < /tmp/out) $(wc -c < /tmp/err)"
       cat /tmp/out /tmp/err ;;

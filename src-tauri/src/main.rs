@@ -80,8 +80,12 @@ fn ws_write(root: String, path: String, content: String) -> Result<String, Strin
     Ok(format!("Wrote {} bytes to {}", content.len(), path))
 }
 
-/// Runs a prepared command, stops it after 60 seconds, and returns its output as text.
-fn run_limited(cmd: &mut Command) -> Result<String, String> {
+/// How long one command may run: 60 seconds on the user's computer, 90 seconds in the KHAN Sandbox.
+const HOST_LIMIT_SECS: u64 = 60;
+const SANDBOX_LIMIT_SECS: u64 = 90;
+
+/// Runs a prepared command, stops it after `secs` seconds, and returns its output as text.
+fn run_limited(cmd: &mut Command, secs: u64) -> Result<String, String> {
     let mut child = cmd
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -97,14 +101,14 @@ fn run_limited(cmd: &mut Command) -> Result<String, String> {
     let status = loop {
         match child.try_wait().map_err(|e| e.to_string())? {
             Some(s) => break Some(s),
-            None if start.elapsed() > Duration::from_secs(60) => { let _ = child.kill(); let _ = child.wait(); timed_out = true; break None; }
+            None if start.elapsed() > Duration::from_secs(secs) => { let _ = child.kill(); let _ = child.wait(); timed_out = true; break None; }
             None => std::thread::sleep(Duration::from_millis(50)),
         }
     };
     let stdout = String::from_utf8_lossy(&t1.join().unwrap_or_default()).to_string();
     let stderr = String::from_utf8_lossy(&t2.join().unwrap_or_default()).to_string();
     let mut text = String::new();
-    if timed_out { text.push_str("The command was stopped after 60 seconds.\n"); }
+    if timed_out { text.push_str(&format!("The command was stopped after {secs} seconds.\n")); }
     if let Some(s) = status { text.push_str(&format!("Exit code: {}\n", s.code().map(|c| c.to_string()).unwrap_or("none".into()))); }
     if !stdout.is_empty() { text.push_str(&format!("Output:\n{stdout}\n")); }
     if !stderr.is_empty() { text.push_str(&format!("Errors:\n{stderr}\n")); }
@@ -119,7 +123,7 @@ async fn ws_run(root: String, command: String) -> Result<String, String> {
     #[cfg(not(windows))]
     let mut cmd = { let mut c = Command::new("sh"); c.args(["-c", &command]); c };
     cmd.current_dir(Path::new(&root));
-    run_limited(&mut cmd)
+    run_limited(&mut cmd, HOST_LIMIT_SECS)
 }
 
 // ---------- Packages (optional add-ons the user downloads in Settings > Packages) ----------
@@ -279,7 +283,7 @@ fn sbx_work(app: tauri::AppHandle, workspace: Option<String>) -> Result<String, 
 fn outcome_text(code: i32, out: &[u8], err: &[u8]) -> String {
     let (o, e) = (String::from_utf8_lossy(out), String::from_utf8_lossy(err));
     let mut text = String::new();
-    if code == 124 || code == 137 { text.push_str("The command was stopped after 60 seconds.\n"); }
+    if code == 124 || code == 137 { text.push_str(&format!("The command was stopped after {SANDBOX_LIMIT_SECS} seconds.\n")); }
     text.push_str(&format!("Exit code: {code}\n"));
     if !o.is_empty() { text.push_str(&format!("Output:\n{o}\n")); }
     if !e.is_empty() { text.push_str(&format!("Errors:\n{e}\n")); }
@@ -296,8 +300,8 @@ async fn sbx_run(app: tauri::AppHandle, command: String, network: bool, workspac
         let mut cmd = Command::new(root.join("lib/ld-musl-x86_64.so.1"));
         cmd.arg("--library-path").arg(libs).arg(root.join("usr/bin/bwrap"))
             .args(sandbox::jail_args(&root, &work, network, Some(Path::new("/etc/resolv.conf"))))
-            .args(["/bin/sh", "-c", &format!("ulimit -t 120; ulimit -f 2097152; {command}")]);
-        let mut text = run_limited(&mut cmd)?;
+            .args(["/bin/sh", "-c", &format!("ulimit -t 180; ulimit -f 2097152; {command}")]);
+        let mut text = run_limited(&mut cmd, SANDBOX_LIMIT_SECS)?;
         if text.contains("uid map") || text.contains("No permissions to create") || text.contains("Operation not permitted") {
             text.push_str("\nThis computer blocks the isolation the sandbox needs (unprivileged user namespaces). On Ubuntu 24.04 you can allow it with: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0");
         }

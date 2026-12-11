@@ -1,7 +1,6 @@
 // File and command tools for the desktop app. The assistant asks for a tool by writing a
 // fenced block; this module finds the blocks and runs them through the app's Rust commands.
 export const TOOL_NAMES = { list_files: 'List files', read_file: 'Read file', write_file: 'Write file', run_command: 'Run command' };
-export const MAX_STEPS = 8;
 
 export const toolsAvailable = () => !!window.__TAURI__?.core?.invoke;
 
@@ -77,7 +76,7 @@ export function toolLabel(call, busy) {
 export const toolText = call => call.tool === 'run_command' ? String(call.command || '')
   : call.tool === 'write_file' ? `${call.path}\n\n${call.content ?? ''}` : String(call.path || '.');
 
-export const SANDBOX_PROMPT = `Commands and files here live inside an isolated Linux sandbox (Alpine Linux, bash, git, python3, node, npm, curl). The working folder is /work and every path is relative to it. Network access may be off. The sandbox is separate from the user's computer.`;
+export const SANDBOX_PROMPT = `Commands and files here live inside an isolated Linux sandbox (Alpine Linux, bash, git, python3, node, npm, curl). The working folder is /work and every path is relative to it. Network access may be off. The sandbox is separate from the user's computer. In the sandbox a command stops after 90 seconds (this replaces the 60 seconds mentioned above).`;
 
 /** Short text listing what the sandbox changed, for the approval question. */
 export function describeChanges(ch) {

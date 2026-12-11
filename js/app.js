@@ -1,5 +1,5 @@
 import { initPackages, sandboxConnected } from './packages.js';
-import { TOOL_PROMPT, TOOL_NAMES, MAX_STEPS, toolsAvailable, findCalls, isRisky, describe, runTool, stripTool, toolLabel, toolText, SANDBOX_PROMPT, describeChanges, hasChanges } from './tools.js';
+import { TOOL_PROMPT, TOOL_NAMES, toolsAvailable, findCalls, isRisky, describe, runTool, stripTool, toolLabel, toolText, SANDBOX_PROMPT, describeChanges, hasChanges } from './tools.js';
 import * as db from './db.js?v=22';
 import { PROVIDERS, listModels, streamChat, supportsEffort, generateImage, isImageModel, IMAGE_ORDER, IMAGE_DEFAULTS, NATIVE_SEARCH, webSearch, isChatListed, byNewest } from './providers.js?v=22';
 import { estimateTokens, fmtTokens, fmtCost, priceKey, priceFor, costOf, summarize, chartSVG } from './usage.js?v=22';
@@ -1076,8 +1076,7 @@ async function toolStep(chat, reply) {
 async function toolStepInner(chat, call) {
   chat._steps = (chat._steps || 0) + 1;
   let result;
-  if (chat._steps > MAX_STEPS) result = `Stopped: more than ${MAX_STEPS} tool steps in a row. Tell the user what you did so far.`;
-  else if (call.tool === 'invalid') result = `Error: ${call.error}`;
+  if (call.tool === 'invalid') result = `Error: ${call.error}`;
   else {
     const ask = settings.toolsMode !== 'auto' || isRisky(call);
     let allowed = true;

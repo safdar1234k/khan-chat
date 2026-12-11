@@ -14,18 +14,18 @@
         },
         "windows": {
           "url": "https://github.com/safdar1234k/khan-chat/releases/download/sandbox-v1.0.0/khan-sandbox-windows-x64.tar.gz",
-          "sha256": "3caafd2ce575ca7abb19e03993546c25d6a5e803f3fa946b6574a2a7cdc6929c",
-          "size": 217677605
+          "sha256": "36656a7fcf1205d8a85fba8a2e2d14346220167b70bdfa6f242c97ff73300981",
+          "size": 217683671
         },
         "mac-x64": {
           "url": "https://github.com/safdar1234k/khan-chat/releases/download/sandbox-v1.0.0/khan-sandbox-mac-x64.tar.gz",
-          "sha256": "54487e7094806c0dc084b7d2c3670a2b02fef60a3b58621671da63b28c66acf0",
-          "size": 159262286
+          "sha256": "b43b239f6493d557fdd76fb554fe628e8e64ed4519dead52948426042271d462",
+          "size": 159261964
         },
         "mac-arm": {
           "url": "https://github.com/safdar1234k/khan-chat/releases/download/sandbox-v1.0.0/khan-sandbox-mac-arm.tar.gz",
-          "sha256": "2e0a6d67d618527539f1d113636de114638ddc06395ec50d0bb1944379e0f958",
-          "size": 158963116
+          "sha256": "3ec47a117441131aac9135b7f58937d7721a4d2edcfedf149544ef4091d06310",
+          "size": 158962030
         }
       }
     }

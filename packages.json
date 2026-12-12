@@ -28,6 +28,35 @@
           "size": 158962030
         }
       }
+    },
+    {
+      "id": "preview",
+      "name": "KHAN Preview",
+      "kind": "preview",
+      "description": "Lets KHAN Chat show previews of PDF, Word (.docx), Excel (.xlsx) and PowerPoint (.pptx) files that the assistant makes. Everything is shown on your computer. Older .doc, .xls and .ppt files can still be saved but not previewed.",
+      "version": "1.0.0",
+      "assets": {
+        "linux": {
+          "url": "https://github.com/safdar1234k/khan-chat/releases/download/preview-v1.0.0/khan-preview.tar.gz",
+          "sha256": "58551dcfc5a63777ccb5c9b9a440a33275f0dc8cb97fa1c9609af192cdb36fbb",
+          "size": 1034872
+        },
+        "windows": {
+          "url": "https://github.com/safdar1234k/khan-chat/releases/download/preview-v1.0.0/khan-preview.tar.gz",
+          "sha256": "58551dcfc5a63777ccb5c9b9a440a33275f0dc8cb97fa1c9609af192cdb36fbb",
+          "size": 1034872
+        },
+        "mac-x64": {
+          "url": "https://github.com/safdar1234k/khan-chat/releases/download/preview-v1.0.0/khan-preview.tar.gz",
+          "sha256": "58551dcfc5a63777ccb5c9b9a440a33275f0dc8cb97fa1c9609af192cdb36fbb",
+          "size": 1034872
+        },
+        "mac-arm": {
+          "url": "https://github.com/safdar1234k/khan-chat/releases/download/preview-v1.0.0/khan-preview.tar.gz",
+          "sha256": "58551dcfc5a63777ccb5c9b9a440a33275f0dc8cb97fa1c9609af192cdb36fbb",
+          "size": 1034872
+        }
+      }
     }
   ]
 }

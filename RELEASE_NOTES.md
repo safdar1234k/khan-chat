@@ -1,8 +1,13 @@
-## KHAN Chat desktop 0.5.1
+## KHAN Chat desktop 0.5.2
+
+**New**
+- **Files appear in the reply.** When the assistant creates a file in the workspace or sandbox, a file card shows in the response with a Save button. Open it to see a preview with Save and a Copy icon. Images, Markdown, tables (CSV), JSON, code, text, HTML and SVG preview now. For PDF, Word, Excel and PowerPoint the card still saves the file; their preview will come later as an optional package.
+- **New logo and icon.** While the assistant is thinking, the logo glows on the left of the word and the dots are on the right.
+- **Personalization is a drop-down.** Themes now sits under Personalization, next to Customization.
 
 **Changed**
-- **Longer commands in the KHAN Sandbox.** A command can now run for up to 90 seconds in the sandbox (it was 60). Commands on My computer still stop after 60 seconds. Windows and Mac need the updated sandbox package for this: in Settings, Packages, remove the sandbox and download it again.
-- **No limit on steps.** The assistant no longer stops after 8 tool steps in a row. Press Stop if you want to end a long task.
+- **KHAN Chat dialogs.** Deleting or renaming a chat, and every other confirmation, now use KHAN Chat's own dialogs instead of Windows system boxes.
+- **Windows: packages and updates stay next to the app.** Packages, their downloads and the update download use a "data" folder in the folder where KHAN Chat is installed (if that folder can be written to), so they do not fill the C: drive. Packages you already installed keep working where they are; to move one, remove it and download it again. Chats and settings are not moved in this version.
 
 **Notes**
 - If something does not work, use Settings, Feedback.

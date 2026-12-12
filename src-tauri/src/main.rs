@@ -158,8 +158,28 @@ fn pkg_dir(app: &tauri::AppHandle, id: &str) -> Result<PathBuf, String> {
     if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
         return Err("That package name is not allowed.".into());
     }
-    let base = app.path().app_data_dir().map_err(|e| e.to_string())?;
-    Ok(base.join("packages").join(id))
+    let legacy = app.path().app_data_dir().map_err(|e| e.to_string())?.join("packages").join(id);
+    // A package already installed in the old place keeps working; new downloads go next to the app.
+    if legacy.exists() { return Ok(legacy); }
+    Ok(data_root(app)?.join("packages").join(id))
+}
+
+/// Where the app keeps packages and downloads. On Windows this is a "data" folder next to the
+/// installed app, when that folder can be written to; otherwise (or on other systems) the usual
+/// app data folder.
+fn data_root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    if let Some(dir) = install_data_dir() { return Ok(dir); }
+    app.path().app_data_dir().map_err(|e| e.to_string())
+}
+
+fn install_data_dir() -> Option<PathBuf> {
+    if !cfg!(windows) { return None; }
+    let dir = std::env::current_exe().ok()?.parent()?.join("data");
+    std::fs::create_dir_all(&dir).ok()?;
+    let probe = dir.join(".write-test");
+    std::fs::write(&probe, b"ok").ok()?;
+    let _ = std::fs::remove_file(&probe);
+    Some(dir)
 }
 
 /// Moves a finished, checked file into place and records what is installed.
@@ -230,13 +250,17 @@ fn pkg_import(app: tauri::AppHandle, id: String, version: String, path: String, 
 /// Returns a JSON text: { "<id>": { version, size } } for every installed package.
 #[tauri::command]
 fn pkg_list(app: tauri::AppHandle) -> Result<String, String> {
-    let base = app.path().app_data_dir().map_err(|e| e.to_string())?.join("packages");
+    let mut bases = vec![data_root(&app)?.join("packages")];
+    if let Ok(old) = app.path().app_data_dir() { bases.push(old.join("packages")); }
     let mut all = serde_json::Map::new();
-    if let Ok(rows) = std::fs::read_dir(&base) {
-        for row in rows.flatten() {
-            let id = row.file_name().to_string_lossy().to_string();
-            if let Ok(text) = std::fs::read_to_string(row.path().join("manifest.json")) {
-                if let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) { all.insert(id, v); }
+    for base in bases {
+        if let Ok(rows) = std::fs::read_dir(&base) {
+            for row in rows.flatten() {
+                let id = row.file_name().to_string_lossy().to_string();
+                if all.contains_key(&id) { continue; }
+                if let Ok(text) = std::fs::read_to_string(row.path().join("manifest.json")) {
+                    if let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) { all.insert(id, v); }
+                }
             }
         }
     }
@@ -248,6 +272,9 @@ fn pkg_remove(app: tauri::AppHandle, id: String) -> Result<(), String> {
     if id == "sandbox" { stop_vm(); }
     let dir = pkg_dir(&app, &id)?;
     if dir.exists() { std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?; }
+    // Also clear a copy left in the other location, so nothing is half-removed.
+    let other = data_root(&app)?.join("packages").join(&id);
+    if other.exists() { std::fs::remove_dir_all(&other).map_err(|e| e.to_string())?; }
     Ok(())
 }
 
@@ -377,6 +404,15 @@ fn sbx_reset(app: tauri::AppHandle) -> Result<(), String> {
 }
 
 fn main() {
+    // Updates download and unpack through the temp folder; keep it next to the app (Windows) so
+    // it does not fill the C: drive. Only if that folder can be written to.
+    if let Some(dir) = install_data_dir() {
+        let tmp = dir.join("temp");
+        if std::fs::create_dir_all(&tmp).is_ok() {
+            std::env::set_var("TEMP", &tmp);
+            std::env::set_var("TMP", &tmp);
+        }
+    }
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_http::init())
         .plugin(tauri_plugin_dialog::init())

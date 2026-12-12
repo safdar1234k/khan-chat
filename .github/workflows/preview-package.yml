@@ -63,7 +63,7 @@ jobs:
           set -e
           TAG="preview-v$VERSION"
           gh release view "$TAG" >/dev/null 2>&1 && gh release delete "$TAG" --yes --cleanup-tag || true
-          gh release create "$TAG" khan-preview.tar.gz --title "KHAN Preview $VERSION" \
+          gh release create "$TAG" khan-preview.tar.gz --latest=false --title "KHAN Preview $VERSION" \
             --notes "Optional add-on for KHAN Chat desktop. Download it in Settings, Packages. Adds previews for PDF, Word, Excel and PowerPoint files."
           SHA=$(sha256sum khan-preview.tar.gz | cut -d' ' -f1)
           SIZE=$(stat -c %s khan-preview.tar.gz)

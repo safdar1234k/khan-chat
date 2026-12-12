@@ -51,7 +51,7 @@ jobs:
           set -e
           TAG="sandbox-v$VERSION"
           gh release view "$TAG" >/dev/null 2>&1 && gh release delete "$TAG" --yes --cleanup-tag || true
-          gh release create "$TAG" khan-sandbox-linux-x64.tar.gz --title "KHAN Sandbox $VERSION" \
+          gh release create "$TAG" khan-sandbox-linux-x64.tar.gz --latest=false --title "KHAN Sandbox $VERSION" \
             --notes "Optional add-on for KHAN Chat desktop. Download it in Settings, Packages (Linux for now)."
           SHA=$(sha256sum khan-sandbox-linux-x64.tar.gz | cut -d' ' -f1)
           SIZE=$(stat -c %s khan-sandbox-linux-x64.tar.gz)

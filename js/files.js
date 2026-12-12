@@ -125,6 +125,59 @@ const note = (title, text) => h('div', { className: 'file-note' }, h('b', { text
 const cut = text => (text.length > SHOWN_CHARS ? text.slice(0, SHOWN_CHARS) : text);
 const cutNote = text => (text.length > SHOWN_CHARS ? [h('p', { className: 'hint', textContent: `Showing the first ${SHOWN_CHARS.toLocaleString()} characters. Save keeps the whole file.` })] : []);
 
+
+// PDF, Word, Excel and PowerPoint previews come from the optional Preview package (Settings, Packages).
+let previewLib = null;
+async function loadPreviewLib() {
+  if (previewLib) return previewLib;
+  const part = async name => new Blob([await invoke('pkg_read_file', { id: 'preview', name })], { type: 'text/javascript' });
+  const script = h('script', { src: URL.createObjectURL(await part('preview.js')) });
+  await new Promise((ok, no) => { script.onload = ok; script.onerror = () => no(new Error('The Preview package could not be loaded. Remove it in Settings, Packages and download it again.')); document.head.append(script); });
+  if (!window.KhanPreview) throw new Error('The Preview package could not be loaded. Remove it in Settings, Packages and download it again.');
+  previewLib = { api: window.KhanPreview, worker: URL.createObjectURL(await part('pdf.worker.js')) };
+  return previewLib;
+}
+
+function packagePreview(data, ext) {
+  const box = h('div', { className: 'file-office' }, h('p', { className: 'hint', textContent: 'Loading the preview…' }));
+  (async () => {
+    const { api, worker } = await loadPreviewLib();
+    // a copy, because the library may take over the buffer it is given and Save still needs the original
+    const buf = (data.bytes instanceof ArrayBuffer ? data.bytes : new Uint8Array(data.bytes).buffer).slice(0);
+    if (ext === 'pdf') {
+      const pages = h('div', { className: 'file-pdf' });
+      box.replaceChildren(pages);
+      const r = await api.pdf(buf, worker, pages);
+      if (r.pages > r.shown) pages.after(h('p', { className: 'hint', textContent: `Showing the first ${r.shown} of ${r.pages} pages. Save keeps the whole file.` }));
+    } else if (ext === 'docx') {
+      const html = await api.docx(buf);
+      if (!html.trim()) { box.replaceChildren(note('This document is empty', 'There is no text to show.')); return; }
+      const doc = h('div', { className: 'body file-md file-doc' });
+      doc.innerHTML = html;
+      box.replaceChildren(doc, h('p', { className: 'hint', textContent: 'A simple view of the text, pictures and tables. Save keeps the original with its exact look.' }));
+    } else if (ext === 'pptx') {
+      const slides = await api.pptx(buf);
+      if (!slides.length) { box.replaceChildren(note('No slides found', 'This file has no slides to show.')); return; }
+      box.replaceChildren(...slides.map(sl => h('div', { className: 'file-slide' },
+        h('b', { textContent: `Slide ${sl.n}` }),
+        ...sl.paragraphs.map(t => h('p', { textContent: t })),
+        ...sl.images.map(src => h('img', { src, alt: '' })))),
+      h('p', { className: 'hint', textContent: 'A basic view of each slide\'s text and pictures. Save keeps the original with its exact look.' }));
+    } else {
+      const sheets = await api.xlsx(buf);
+      box.replaceChildren(...sheets.map(sh => {
+        const [head = [], ...body] = sh.rows;
+        const cut = sh.totalRows > sh.rows.length || sh.totalCols > head.length;
+        return h('div', {}, h('b', { textContent: sh.name }),
+          h('div', { className: 'file-table' }, h('table', {}, h('thead', {}, h('tr', {}, ...head.map(c => h('th', { textContent: c })))),
+            h('tbody', {}, ...body.map(r => h('tr', {}, ...r.map(c => h('td', { textContent: c }))))))),
+          ...(cut ? [h('p', { className: 'hint', textContent: `Showing the first ${sh.rows.length} rows and ${head.length} columns. Save keeps the whole file.` })] : []));
+      }));
+    }
+  })().catch(e => box.replaceChildren(note('The preview could not be shown', String(e?.message || e))));
+  return box;
+}
+
 /** The preview for every kind except web pages and SVG, which the app shows in its sandboxed frame. */
 export function previewNode(file, data) {
   const { kind, label, mime, ext } = fileKind(file.path);
@@ -155,8 +208,8 @@ export function previewNode(file, data) {
     return h('div', {}, h('pre', {}, h('code', { textContent: cut(pretty) })), ...cutNote(pretty));
   }
   if (TEXT_KINDS.includes(kind)) return h('div', {}, h('pre', {}, h('code', { textContent: cut(text) })), ...cutNote(text));
-  if (kind === 'pdf') return note('PDF preview is not available yet', 'Use Save to keep a copy and open it in your PDF viewer.');
-  if (kind === 'office') return note(`${label} preview is not available yet`, 'Use Save to keep a copy and open it in Word, Excel or PowerPoint.');
+  if (kind === 'pdf' || ['docx', 'xlsx', 'xlsm', 'pptx'].includes(ext)) return packagePreview(data, ext);
+  if (kind === 'office') return note(`${label} files in the old format cannot be previewed`, 'Only .docx, .xlsx and .pptx files can be previewed. Use Save to keep a copy and open it in Word, Excel or PowerPoint.');
   return note('No preview for this file type', 'Use Save to keep a copy.');
 }
 

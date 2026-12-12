@@ -119,6 +119,11 @@ export function initPackages({ getSettings, persist, toast, onChange }) {
       const b = busy.get(pkg.id), pct = b.total ? Math.min(100, Math.round(b.done / b.total * 100)) : 0;
       row.append(h('progress', { max: '100', value: String(pct) }), h('span', { className: 'hint', textContent: b.total ? `${pct}% of ${mb(b.total)}` : 'Downloading…' }));
     } else if (!app) { row.append(h('button', { type: 'button', disabled: '', textContent: 'Desktop app only' })); note.textContent = 'Packages are downloaded in the KHAN Chat desktop app.'; }
+    else if (have && pkg.kind === 'preview') {
+      row.append(h('span', { className: 'badge', textContent: 'Installed ✓' }));
+      if (pkg.version && have.version !== pkg.version && asset) row.append(h('button', { type: 'button', textContent: `Update to ${pkg.version}`, onclick: () => install(pkg, asset) }));
+      row.append(h('button', { type: 'button', textContent: 'Remove', onclick: () => remove(pkg) }));
+    }
     else if (have) {
       if (link?.connected) row.append(h('span', { className: 'badge', textContent: 'Connected ✓' }), h('button', { type: 'button', textContent: 'Permissions', onclick: () => connectWindow(pkg) }), h('button', { type: 'button', textContent: 'Disconnect', onclick: () => disconnect(pkg) }), ...(pkg.kind === 'sandbox' ? [h('button', { type: 'button', textContent: 'Reset sandbox', title: 'Wipe the sandbox\'s working files', onclick: async () => { if (await askConfirm({ title: 'Reset sandbox?', message: 'Wipe everything in the sandbox\'s working folder? Your real files are not touched.', yes: 'Reset', danger: true })) { try { await invoke('sbx_reset'); toast('Sandbox reset'); } catch (e) { toast(String(e?.message || e)); } } } })] : []));
       else row.append(h('button', { type: 'button', className: 'primary', textContent: 'Add to KHAN Chat', onclick: () => connectWindow(pkg) }));

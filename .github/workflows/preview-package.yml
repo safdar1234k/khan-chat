@@ -1,0 +1,89 @@
+name: Preview package
+
+# Builds the KHAN Chat Preview package (previews for PDF, Word, Excel and PowerPoint files),
+# tests it in a real browser, and lists it in packages.json.
+# Run it by hand: Actions > Preview package > Run workflow.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Package version
+        default: "1.0.0"
+      publish:
+        description: Publish and list it (turn off to only build and test)
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+
+      - name: Install libraries
+        working-directory: preview-lib
+        run: npm install --no-audit --no-fund
+
+      - name: Build
+        working-directory: preview-lib
+        run: |
+          npm run build
+          ls -l dist
+
+      - name: Make test files
+        working-directory: preview-lib
+        run: |
+          pip install python-docx openpyxl python-pptx reportlab
+          python3 make-fixtures.py fixtures
+
+      - name: Test in a real browser
+        working-directory: preview-lib
+        run: |
+          npx playwright install --with-deps chromium
+          npm test
+
+      - name: Pack
+        working-directory: preview-lib
+        run: |
+          tar -czf ../khan-preview.tar.gz -C dist preview.js pdf.worker.js
+          ls -l ../khan-preview.tar.gz
+          tar -tzf ../khan-preview.tar.gz
+
+      - name: Publish and list the package
+        if: ${{ inputs.publish }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -e
+          TAG="preview-v$VERSION"
+          gh release view "$TAG" >/dev/null 2>&1 && gh release delete "$TAG" --yes --cleanup-tag || true
+          gh release create "$TAG" khan-preview.tar.gz --title "KHAN Preview $VERSION" \
+            --notes "Optional add-on for KHAN Chat desktop. Download it in Settings, Packages. Adds previews for PDF, Word, Excel and PowerPoint files."
+          SHA=$(sha256sum khan-preview.tar.gz | cut -d' ' -f1)
+          SIZE=$(stat -c %s khan-preview.tar.gz)
+          python3 - <<PY
+          import json
+          d = json.load(open('packages.json'))
+          url = 'https://github.com/${{ github.repository }}/releases/download/$TAG/khan-preview.tar.gz'
+          asset = {'url': url, 'sha256': '$SHA', 'size': $SIZE}
+          entry = {
+            'id': 'preview', 'name': 'KHAN Preview', 'kind': 'preview',
+            'description': 'Lets KHAN Chat show previews of PDF, Word (.docx), Excel (.xlsx) and PowerPoint (.pptx) files that the assistant makes. Everything is shown on your computer. Older .doc, .xls and .ppt files can still be saved but not previewed.',
+            'version': '$VERSION',
+            'assets': {k: asset for k in ['linux', 'windows', 'mac-x64', 'mac-arm']},
+          }
+          d['packages'] = [p for p in d['packages'] if p['id'] != 'preview'] + [entry]
+          json.dump(d, open('packages.json', 'w'), indent=2)
+          PY
+          git config user.name "Safdar Munir"
+          git config user.email "safdarmunir00001@gmail.com"
+          git add packages.json
+          git commit -m "List KHAN Preview $VERSION in packages.json"
+          git pull --rebase origin main
+          git push origin HEAD:main

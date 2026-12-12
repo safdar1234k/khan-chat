@@ -6,5 +6,8 @@ for (const f of ['index.html', 'sandbox.html', 'styles.css', 'manifest.webmanife
 const html = readFileSync('dist/index.html', 'utf8');
 const patched = html.replace('connect-src https:', 'connect-src ipc: http://ipc.localhost https:');
 if (patched === html) throw new Error('CSP connect-src not found');
-writeFileSync('dist/index.html', patched);
+// The Preview package's scripts are loaded from blob: addresses made by the app itself.
+const patched2 = patched.replace("script-src 'self';", "script-src 'self' blob:;");
+if (patched2 === patched) throw new Error('CSP script-src not found');
+writeFileSync('dist/index.html', patched2);
 console.log('dist ready');

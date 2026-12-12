@@ -400,3 +400,12 @@ dialog.ask button.primary.danger { background:#c0392b; border-color:#c0392b; col
 .file-note { padding:24px 16px; color:var(--muted); }
 .file-note b { color:var(--text); font-size:17px; }
 .file-md { padding:4px 16px 16px; }
+
+/* Previews from the Preview package (PDF, Word, Excel, PowerPoint) */
+.file-pdf canvas { display: block; max-width: 100%; height: auto; margin: 0 auto 12px; border: 1px solid rgba(128, 128, 128, .35); background: #fff; }
+.file-doc img, .file-slide img { max-width: 100%; height: auto; }
+.file-doc table { border-collapse: collapse; }
+.file-doc td, .file-doc th { border: 1px solid rgba(128, 128, 128, .4); padding: 4px 8px; }
+.file-slide { border: 1px solid rgba(128, 128, 128, .35); border-radius: 10px; padding: 12px 16px; margin: 0 0 12px; }
+.file-slide p { margin: 6px 0; }
+.file-office > div + div { margin-top: 16px; }

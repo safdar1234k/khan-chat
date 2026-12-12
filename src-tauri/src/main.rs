@@ -267,6 +267,27 @@ fn pkg_list(app: tauri::AppHandle) -> Result<String, String> {
     Ok(serde_json::Value::Object(all).to_string())
 }
 
+/// Reads one file out of an installed package (a .tar.gz kept as package.bin) and returns its bytes.
+#[tauri::command]
+async fn pkg_read_file(app: tauri::AppHandle, id: String, name: String) -> Result<tauri::ipc::Response, String> {
+    if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-') || name.starts_with('.') {
+        return Err("That file name is not allowed.".into());
+    }
+    let bin = pkg_dir(&app, &id)?.join("package.bin");
+    let file = std::fs::File::open(&bin).map_err(|_| format!("The {id} package is not installed. Open Settings, Packages and download it."))?;
+    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(file));
+    for entry in archive.entries().map_err(|e| e.to_string())? {
+        let mut entry = entry.map_err(|e| e.to_string())?;
+        let path = entry.path().map_err(|e| e.to_string())?.to_string_lossy().replace('\\', "/");
+        if path.trim_start_matches("./") == name {
+            let mut bytes = Vec::new();
+            entry.read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+            return Ok(tauri::ipc::Response::new(bytes));
+        }
+    }
+    Err(format!("The {id} package does not contain {name}. Remove it and download it again."))
+}
+
 #[tauri::command]
 fn pkg_remove(app: tauri::AppHandle, id: String) -> Result<(), String> {
     if id == "sandbox" { stop_vm(); }
@@ -417,7 +438,7 @@ fn main() {
         .plugin(tauri_plugin_http::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![ws_list, ws_read, ws_write, ws_snapshot, ws_read_bytes, ws_run,pkg_install, pkg_import, pkg_list, pkg_remove, sbx_prepare, sbx_work, sbx_run, sbx_changes, sbx_resolve, sbx_reset]);
+        .invoke_handler(tauri::generate_handler![ws_list, ws_read, ws_write, ws_snapshot, ws_read_bytes, ws_run,pkg_install, pkg_import, pkg_list, pkg_read_file, pkg_remove, sbx_prepare, sbx_work, sbx_run, sbx_changes, sbx_resolve, sbx_reset]);
 
     #[cfg(feature = "updater")]
     let builder = builder

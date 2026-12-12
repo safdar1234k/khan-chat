@@ -7,6 +7,7 @@ use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+mod files;
 mod sandbox;
 #[allow(dead_code)]
 mod vm;
@@ -78,6 +79,31 @@ fn ws_write(root: String, path: String, content: String) -> Result<String, Strin
     if let Some(parent) = file.parent() { std::fs::create_dir_all(parent).map_err(|e| e.to_string())?; }
     std::fs::write(&file, content.as_bytes()).map_err(|e| e.to_string())?;
     Ok(format!("Wrote {} bytes to {}", content.len(), path))
+}
+
+/// Lists a folder's files with their modified time and size, so the app can see which files a command made.
+#[tauri::command]
+async fn ws_snapshot(root: String) -> Result<String, String> {
+    let root = Path::new(&root).canonicalize().map_err(|e| format!("Workspace folder not found: {e}"))?;
+    if !root.is_dir() { return Err("The workspace is not a folder.".into()); }
+    let snap = files::snapshot(&root);
+    let list: serde_json::Map<String, serde_json::Value> = snap.files.into_iter()
+        .map(|(path, modified, size)| (path, serde_json::json!([modified, size])))
+        .collect();
+    Ok(serde_json::json!({ "truncated": snap.truncated, "files": list }).to_string())
+}
+
+const MAX_FILE_BYTES: u64 = 25 * 1024 * 1024;
+
+/// Reads one file inside the workspace as raw bytes, for the file preview and Save buttons.
+#[tauri::command]
+async fn ws_read_bytes(root: String, path: String) -> Result<tauri::ipc::Response, String> {
+    let (_, file) = inside(&root, &path)?;
+    let meta = std::fs::metadata(&file).map_err(|e| e.to_string())?;
+    if !meta.is_file() { return Err("That is not a file.".into()); }
+    if meta.len() > MAX_FILE_BYTES { return Err("This file is larger than 25 MB, so it cannot be shown or saved from here.".into()); }
+    let bytes = std::fs::read(&file).map_err(|e| e.to_string())?;
+    Ok(tauri::ipc::Response::new(bytes))
 }
 
 /// How long one command may run: 60 seconds on the user's computer, 90 seconds in the KHAN Sandbox.
@@ -355,7 +381,7 @@ fn main() {
         .plugin(tauri_plugin_http::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![ws_list, ws_read, ws_write, ws_run, pkg_install, pkg_import, pkg_list, pkg_remove, sbx_prepare, sbx_work, sbx_run, sbx_changes, sbx_resolve, sbx_reset]);
+        .invoke_handler(tauri::generate_handler![ws_list, ws_read, ws_write, ws_snapshot, ws_read_bytes, ws_run,pkg_install, pkg_import, pkg_list, pkg_remove, sbx_prepare, sbx_work, sbx_run, sbx_changes, sbx_resolve, sbx_reset]);
 
     #[cfg(feature = "updater")]
     let builder = builder

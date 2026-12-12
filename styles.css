@@ -117,6 +117,11 @@ aside button.icon, #chat-list .title { border:0; }
 #settings-page nav h2 { margin:14px 4px 6px; }
 #settings-page nav button { background:transparent; border:0; color:inherit; text-align:left; }
 #settings-page nav button.chosen { background:#ffffff26; font-weight:700; }
+#settings-page nav .nav-group { display:flex; flex-direction:column; gap:6px; }
+#settings-page nav .nav-parent { display:flex; align-items:center; justify-content:space-between; width:100%; }
+#settings-page nav .nav-parent .ico { width:22px; height:22px; stroke-width:2.2; transition:transform .15s; }
+#settings-page nav .nav-parent[aria-expanded="true"] .ico { transform:rotate(180deg); }
+#settings-page nav .nav-sub { display:flex; flex-direction:column; gap:4px; padding-left:14px; }
 .panels { flex:1; min-width:0; overflow-y:auto; padding:20px; }
 .panel { max-width:640px; margin:0 auto; }
 .panel label { display:block; margin:14px 0; font-size:14px; }
@@ -141,6 +146,8 @@ aside button.icon, #chat-list .title { border:0; }
   #settings-page nav h2 { display:none; }
   #settings-page nav #settings-back { width:100%; }
   #settings-page nav button { padding:8px; font-size:14px; }
+  #settings-page nav .nav-group, #settings-page nav .nav-sub { display:contents; }
+  #settings-page nav .nav-parent { width:auto; gap:6px; }
 }
 
 /* Message box and toolbar */
@@ -355,3 +362,41 @@ article.tool .who { font-size:12px; opacity:.7; }
 .pkg-card .row { gap:8px; flex-wrap:wrap; align-items:center; margin-top:10px; }
 .pkg-card progress { width:200px; }
 .badge { color:#2e9e5b; font-weight:600; font-size:14px; }
+/* KHAN Chat question boxes (js/dialogs.js) */
+dialog.ask { width:min(440px, 92vw); padding:0; animation:slide .15s ease-out; }
+dialog.ask form { padding:20px 22px; }
+dialog.ask h2 { margin:0 0 6px; font-size:19px; }
+dialog.ask p { margin:0 0 6px; color:var(--muted); font-size:15px; white-space:pre-wrap; overflow-wrap:anywhere; }
+dialog.ask input, dialog.ask textarea { display:block; width:100%; box-sizing:border-box; margin-top:10px; }
+dialog.ask textarea { min-height:120px; resize:vertical; }
+dialog.ask .row { margin-top:18px; }
+dialog.ask button.primary.danger { background:#c0392b; border-color:#c0392b; color:#fff; }
+@media (prefers-reduced-motion:reduce) { dialog.ask { animation:none; } }
+/* Thinking indicator: the KHAN logo glows on the left of the text, the dots bounce on the right */
+.typing .wave { margin:0 0 0 8px; }
+.think-logo { height:24px; width:auto; margin-right:10px; animation:logo-glow 1.8s ease-in-out infinite; }
+@keyframes logo-glow {
+  0%, 100% { transform:scale(.9); opacity:.75; filter:drop-shadow(0 0 3px #19a8ff55); }
+  50% { transform:scale(1.08); opacity:1; filter:drop-shadow(0 0 9px #19a8ffcc); }
+}
+@media (prefers-reduced-motion:reduce) { .think-logo { animation:none; } }
+/* File cards under a tool step, and the file preview */
+.filecards { display:flex; flex-direction:column; gap:8px; margin:8px 0 4px; max-width:520px; }
+.filecard { display:flex; align-items:center; gap:8px; padding:8px 10px 8px 8px; border:1px solid var(--line); border-radius:12px; background:var(--card); }
+.filecard:hover { border-color:var(--accent); }
+.filecard-main { flex:1; min-width:0; display:flex; align-items:center; gap:12px; padding:0; border:0; background:none; text-align:left; cursor:pointer; }
+.filecard-icon { flex:none; display:grid; place-items:center; width:42px; height:42px; border-radius:10px; background:var(--bubble); color:var(--accent); }
+.filecard-text { min-width:0; display:flex; flex-direction:column; }
+.filecard-text b { font-size:15px; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.filecard-text small { color:var(--muted); font-size:13px; }
+.filecard-save { flex:none; padding:6px 14px; }
+#art-copy svg { vertical-align:-3px; }
+.file-image { display:grid; place-items:center; padding:12px; }
+.file-image img { max-width:100%; height:auto; border-radius:8px; }
+.file-table { overflow:auto; }
+.file-table table { border-collapse:collapse; font-size:14px; }
+.file-table th, .file-table td { border:1px solid var(--line); padding:5px 10px; text-align:left; white-space:nowrap; }
+.file-table th { background:var(--bubble); position:sticky; top:0; }
+.file-note { padding:24px 16px; color:var(--muted); }
+.file-note b { color:var(--text); font-size:17px; }
+.file-md { padding:4px 16px 16px; }

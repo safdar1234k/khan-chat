@@ -1,4 +1,5 @@
 // Settings > Packages: optional add-ons that are downloaded separately and then connected to the chatbot.
+import { askConfirm } from './dialogs.js';
 const REGISTRY = location.protocol === 'tauri:' || location.hostname === 'tauri.localhost' || window.__TAURI__
   ? 'https://safdar1234k.github.io/khan-chat/packages.json' : 'packages.json';
 const $ = id => document.getElementById(id);
@@ -65,7 +66,7 @@ export function initPackages({ getSettings, persist, toast, onChange }) {
     await refreshInstalled(); render();
   }
   async function remove(pkg) {
-    if (!confirm(`Remove ${pkg.name} from this computer?`)) return;
+    if (!await askConfirm({ title: `Remove ${pkg.name}?`, message: `Remove ${pkg.name} from this computer?`, yes: 'Remove', danger: true })) return;
     try { await invoke('pkg_remove', { id: pkg.id }); } catch (e) { toast(String(e?.message || e)); return; }
     const s = getSettings(); if (s.packages?.[pkg.id]) delete s.packages[pkg.id];
     if (pkg.kind === 'sandbox' && s.toolsWhere === 'sandbox') s.toolsWhere = 'host';
@@ -119,7 +120,7 @@ export function initPackages({ getSettings, persist, toast, onChange }) {
       row.append(h('progress', { max: '100', value: String(pct) }), h('span', { className: 'hint', textContent: b.total ? `${pct}% of ${mb(b.total)}` : 'Downloading…' }));
     } else if (!app) { row.append(h('button', { type: 'button', disabled: '', textContent: 'Desktop app only' })); note.textContent = 'Packages are downloaded in the KHAN Chat desktop app.'; }
     else if (have) {
-      if (link?.connected) row.append(h('span', { className: 'badge', textContent: 'Connected ✓' }), h('button', { type: 'button', textContent: 'Permissions', onclick: () => connectWindow(pkg) }), h('button', { type: 'button', textContent: 'Disconnect', onclick: () => disconnect(pkg) }), ...(pkg.kind === 'sandbox' ? [h('button', { type: 'button', textContent: 'Reset sandbox', title: 'Wipe the sandbox\'s working files', onclick: async () => { if (confirm('Wipe everything in the sandbox\'s working folder? Your real files are not touched.')) { try { await invoke('sbx_reset'); toast('Sandbox reset'); } catch (e) { toast(String(e?.message || e)); } } } })] : []));
+      if (link?.connected) row.append(h('span', { className: 'badge', textContent: 'Connected ✓' }), h('button', { type: 'button', textContent: 'Permissions', onclick: () => connectWindow(pkg) }), h('button', { type: 'button', textContent: 'Disconnect', onclick: () => disconnect(pkg) }), ...(pkg.kind === 'sandbox' ? [h('button', { type: 'button', textContent: 'Reset sandbox', title: 'Wipe the sandbox\'s working files', onclick: async () => { if (await askConfirm({ title: 'Reset sandbox?', message: 'Wipe everything in the sandbox\'s working folder? Your real files are not touched.', yes: 'Reset', danger: true })) { try { await invoke('sbx_reset'); toast('Sandbox reset'); } catch (e) { toast(String(e?.message || e)); } } } })] : []));
       else row.append(h('button', { type: 'button', className: 'primary', textContent: 'Add to KHAN Chat', onclick: () => connectWindow(pkg) }));
       if (pkg.version && have.version !== pkg.version && asset) row.append(h('button', { type: 'button', textContent: `Update to ${pkg.version}`, onclick: () => install(pkg, asset) }));
       row.append(h('button', { type: 'button', textContent: 'Remove', onclick: () => remove(pkg) }));

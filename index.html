@@ -121,8 +121,13 @@
       <button type="button" id="settings-back">‹ Back to chat</button>
       <h2>Settings</h2>
       <button type="button" data-tab="models">Models</button>
-      <button type="button" data-tab="themes">Themes</button>
-      <button type="button" data-tab="personalization">Personalization</button>
+      <div class="nav-group">
+        <button type="button" id="personalization-toggle" class="nav-parent" aria-expanded="false" aria-controls="personalization-sub"><span>Personalization</span><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></button>
+        <div id="personalization-sub" class="nav-sub" hidden>
+          <button type="button" data-tab="personalization">Customization</button>
+          <button type="button" data-tab="themes">Themes</button>
+        </div>
+      </div>
       <button type="button" data-tab="usage">Usage</button>
       <button type="button" data-tab="packages">Packages</button>
       <button type="button" data-tab="download" id="tab-download">Download</button>

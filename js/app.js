@@ -1,4 +1,6 @@
 import { initPackages, sandboxConnected } from './packages.js';
+import { askConfirm, askText } from './dialogs.js';
+import { fileCard, fileKind, fileName, loadFile, saveFile, imageToPng, previewNode, TWO_VIEW_KINDS, snapshotFolder, newFiles, filesFor } from './files.js';
 import { TOOL_PROMPT, TOOL_NAMES, toolsAvailable, findCalls, isRisky, describe, runTool, stripTool, toolLabel, toolText, SANDBOX_PROMPT, describeChanges, hasChanges } from './tools.js';
 import * as db from './db.js?v=22';
 import { PROVIDERS, listModels, streamChat, supportsEffort, generateImage, isImageModel, IMAGE_ORDER, IMAGE_DEFAULTS, NATIVE_SEARCH, webSearch, isChatListed, byNewest } from './providers.js?v=22';
@@ -477,14 +479,14 @@ function select(chat) {
   renderSidebar(); renderMessages(); renderTemporary();
 }
 async function rename(chat) {
-  const title = prompt('Rename chat', chat.title)?.trim();
+  const title = (await askText({ title: 'Rename chat', value: chat.title, yes: 'Rename', maxLength: 200 }))?.trim();
   if (!title) return;
   chat.title = title;
   await db.saveChat(chat);
   renderSidebar();
 }
 async function remove(chat) {
-  if (!confirm(`Delete "${chat.title}"?`)) return;
+  if (!await askConfirm({ title: 'Delete chat?', message: `Delete "${chat.title}"?`, yes: 'Delete', danger: true })) return;
   if (current === chat) stopVoice();
   if (active?.chat === chat) { active.controller.abort(); await active.done; }
   await db.deleteChat(chat.id);
@@ -514,7 +516,7 @@ function fillBody(body, message, result) {
     const calls = message.content.includes('```khan-tool') ? findCalls(message.content) : null;
     const shown = calls ? stripTool(message.content) : message.content;
     body.innerHTML = render(shown) || (message.error || !isLive(message) || calls ? '' :
-      `<p class="typing"><span class="wave"><i></i><i></i><i></i></span><span class="shimmer">${message.imagePrompt ? 'Creating your image' : message.status || 'Thinking'}</span></p>`);
+      `<p class="typing"><img class="think-logo" src="icons/logo.png" alt=""><span class="shimmer">${message.imagePrompt ? 'Creating your image' : message.status || 'Thinking'}</span><span class="wave"><i></i><i></i><i></i></span></p>`);
     if (calls) body.append(toolRow(message, calls[0], result));
     else if (message.content && isLive(message)) {
       body.insertAdjacentHTML('beforeend', '<div class="live"><span class="wave"><i></i><i></i><i></i></span><span class="shimmer">Writing</span></div>');
@@ -551,7 +553,9 @@ function toolRow(message, call, result) {
     detail.hidden = !open; head.setAttribute('aria-expanded', String(open));
     open ? openTools.add(message) : openTools.delete(message);
   };
-  return el('div', { className: 'toolrow' }, head, detail);
+  const made = filesFor(call, result, state, text);
+  const cards = made.length ? [el('div', { className: 'filecards' }, ...made.map(f => fileCard(f, { open: openFile, save: saveMadeFile })))] : [];
+  return el('div', { className: 'toolrow' }, head, detail, ...cards);
 }
 function agentNode(items) {
   const msgs = items.filter(([m]) => m.role === 'assistant');
@@ -629,6 +633,18 @@ function renderArtifact() {
   $('art-title').textContent = artifact.title || (/^svg$/i.test(artifact.lang) ? 'SVG preview' : 'Web page preview');
   $('art-view-preview').classList.toggle('chosen', artifact.view === 'preview');
   $('art-view-code').classList.toggle('chosen', artifact.view === 'code');
+  const file = artifact.file;
+  const fileType = file ? fileKind(file.path).kind : '';
+  $('art-view-preview').parentElement.hidden = !!file && !TWO_VIEW_KINDS.includes(fileType);
+  $('art-copy').hidden = !!file && artifact.data.text == null && fileType !== 'image';
+  if (file) {
+    $('art-copy').innerHTML = ICON_COPY; $('art-copy').title = 'Copy'; $('art-copy').setAttribute('aria-label', 'Copy');
+    $('art-download').textContent = 'Save'; $('art-download').title = 'Save a copy of this file';
+  } else {
+    $('art-copy').textContent = 'Copy'; $('art-copy').title = ''; $('art-copy').removeAttribute('aria-label');
+    $('art-download').textContent = 'Download'; $('art-download').title = '';
+  }
+  if (file && artifact.view === 'preview' && fileType !== 'html' && fileType !== 'svg') { box.replaceChildren(previewNode(file, artifact.data)); return; }
   if (artifact.view === 'code') { box.replaceChildren(el('pre', {}, el('code', { textContent: artifact.code }))); return; }
   const frame = el('iframe', { title: 'Preview', src: 'sandbox.html' });
   frame.setAttribute('sandbox', 'allow-scripts');
@@ -643,7 +659,30 @@ function openArtifact(code, lang, title, view = 'preview') {
   renderArtifact();
 }
 function closeArtifact() { artifact = null; $('artifact').classList.remove('full'); renderArtifact(); }
+// A file the assistant made: opens in the same preview panel, with Save and Copy.
+async function openFile(file) {
+  let data;
+  try { data = await loadFile(file); } catch (e) { toast(String(e?.message || e)); return; }
+  closeArtifact();
+  artifact = { code: data.text ?? '', lang: fileKind(file.path).kind === 'svg' ? 'svg' : 'html', view: 'preview', title: fileName(file.path), file, data };
+  renderArtifact();
+}
+async function saveMadeFile(file) {
+  try { saveFile(file, await loadFile(file)); } catch (e) { toast(String(e?.message || e)); }
+}
+async function copyArtifact() {
+  if (artifact.file && artifact.data.text == null) {
+    try {
+      const png = await imageToPng(artifact.data, fileKind(artifact.file.path).mime);
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
+      toast('Copied');
+    } catch { toast('Copy failed.'); }
+    return;
+  }
+  copy(artifact.code);
+}
 function downloadArtifact() {
+  if (artifact.file) { saveFile(artifact.file, artifact.data); return; }
   const svg = /^svg$/i.test(artifact.lang);
   const url = URL.createObjectURL(new Blob([artifact.code], { type: svg ? 'image/svg+xml' : 'text/html' }));
   el('a', { href: url, download: svg ? 'image.svg' : 'page.html' }).click();
@@ -770,7 +809,7 @@ function drawColumns(cols) {
 function paintSide(s) {
   if (!s.body) return;
   const live = cmp.running && !s.reply.done;
-  s.body.innerHTML = render(s.reply.content) || (live ? '<p class="typing"><span class="wave"><i></i><i></i><i></i></span><span class="shimmer">Thinking</span></p>' : '');
+  s.body.innerHTML = render(s.reply.content) || (live ? '<p class="typing"><img class="think-logo" src="icons/logo.png" alt=""><span class="shimmer">Thinking</span><span class="wave"><i></i><i></i><i></i></span></p>' : '');
   s.body.parentElement.querySelectorAll('.error, .meta').forEach(n => n.remove());
   if (s.reply.error) s.body.after(el('div', { className: 'error', textContent: s.reply.error }));
   if (s.reply.usage && s.reply.done) s.actions.append(el('span', { className: 'meta', textContent: usageLine(s.reply) }));
@@ -1073,9 +1112,25 @@ async function toolStep(chat, reply) {
   toolBusy = true;
   try { await toolStepInner(chat, call); } finally { toolBusy = false; }
 }
+// Notes which files are in the folder before a command runs. The function it returns lists the files the command made or changed.
+async function watchFiles() {
+  try {
+    const invoke = window.__TAURI__.core.invoke;
+    let root = settings.toolsFolder, readRoot = root;
+    if (inSandbox()) {
+      const perms = settings.packages?.sandbox?.perms || {};
+      const workspace = perms.workspace && settings.toolsFolder ? settings.toolsFolder : null;
+      root = await invoke('sbx_work', { workspace });
+      readRoot = workspace || root;
+    }
+    if (!root) return null;
+    const before = await snapshotFolder(root);
+    return async () => { try { return newFiles(before, await snapshotFolder(root), readRoot); } catch { return []; } };
+  } catch { return null; }
+}
 async function toolStepInner(chat, call) {
   chat._steps = (chat._steps || 0) + 1;
-  let result;
+  let result, made = [];
   if (call.tool === 'invalid') result = `Error: ${call.error}`;
   else {
     const ask = settings.toolsMode !== 'auto' || isRisky(call);
@@ -1083,12 +1138,14 @@ async function toolStepInner(chat, call) {
     if (ask) allowed = await askBar(`${isRisky(call) ? 'Careful: ' : ''}Allow this? ${describe(call).slice(0, 140)}`, 'Allow', 'Deny');
     if (!allowed) result = 'The user denied this action.';
     else {
+      const finishWatch = call.tool === 'run_command' ? await watchFiles() : null;
       try { result = inSandbox() ? await runInSandbox(call) : await runTool(settings.toolsFolder, call); }
       catch (e) { result = `Error: ${e?.message || e}`; }
+      if (finishWatch) made = await finishWatch();
     }
   }
   if (current !== chat) return;
-  chat.messages.push({ role: 'user', toolResult: true, content: `Result of ${TOOL_NAMES[call.tool] || 'tool'}:\n${result}` });
+  chat.messages.push({ role: 'user', toolResult: true, content: `Result of ${TOOL_NAMES[call.tool] || 'tool'}:\n${result}`, ...(made.length && { madeFiles: made }) });
   await store(chat);
   await generate(chat);
 }
@@ -1132,7 +1189,7 @@ async function send() {
 }
 async function regenerate(index) {
   if (!ready()) return;
-  if (index < current.messages.length - 1 && !confirm('This removes the messages after this reply. Continue?')) return;
+  if (index < current.messages.length - 1 && !await askConfirm({ title: 'Regenerate this reply?', message: 'This removes the messages after this reply. Continue?', yes: 'Continue' })) return;
   if (!canRead(current.messages.slice(0, index))) return;
   const imagePrompt = current.messages[index].imagePrompt;
   current.messages.splice(index);
@@ -1141,7 +1198,7 @@ async function regenerate(index) {
 }
 async function edit(index) {
   if (!ready()) return;
-  const text = prompt('Edit your message (later messages will be replaced)', current.messages[index].content)?.trim();
+  const text = (await askText({ title: 'Edit your message', message: 'Later messages will be replaced.', value: current.messages[index].content, multiline: true }))?.trim();
   if (!text) return;
   const { files } = current.messages[index];
   if (!canRead(current.messages.slice(0, index + 1))) return;
@@ -1153,6 +1210,12 @@ async function edit(index) {
 /* ---------- settings page ---------- */
 const THEMES = { auto: 'Match device', light: 'Light', dark: 'Dark', ocean: 'Ocean', forest: 'Forest', sunset: 'Sunset', purple: 'Purple' };
 const TABS = ['models', 'themes', 'personalization', 'usage', 'packages', 'download', 'update', 'feedback'];
+// Settings > Personalization is a drop-down group holding two pages: Customization and Themes.
+const inPersonalization = tab => tab === 'personalization' || tab === 'themes';
+function setPersonalizationOpen(open) {
+  $('personalization-toggle').setAttribute('aria-expanded', String(open));
+  $('personalization-sub').hidden = !open;
+}
 
 function renderThemes() {
   $('themes').replaceChildren(...Object.entries(THEMES).map(([id, name]) => {
@@ -1244,6 +1307,8 @@ function route() {
   if (page.hidden) { fillSettings(); page.hidden = false; }
   for (const b of page.querySelectorAll('[data-tab]')) b.classList.toggle('chosen', b.dataset.tab === tab);
   for (const panel of page.querySelectorAll('[data-panel]')) panel.hidden = panel.dataset.panel !== tab;
+  if (inPersonalization(tab)) setPersonalizationOpen(true);
+  $('personalization-toggle').classList.toggle('chosen', inPersonalization(tab) && $('personalization-sub').hidden);
   if (tab === 'usage') renderUsage();
   if (tab === 'download') renderDownload();
   if (tab === 'packages') packages?.show();
@@ -1637,7 +1702,7 @@ async function remember(message) {
   const project = projectById(current?.projectId);
   if (!project) return;
   if (project.memory.length >= MAX_MEMORY) { toast(`Memory holds ${MAX_MEMORY} items. Forget some first.`); return; }
-  const text = prompt('Save this to the project memory. You can shorten or edit it:', message.content.slice(0, 300))?.trim().slice(0, 500);
+  const text = (await askText({ title: 'Save to project memory', message: 'You can shorten or edit it.', value: message.content.slice(0, 300), multiline: true, maxLength: 500 }))?.trim().slice(0, 500);
   if (!text) return;
   project.memory.push({ id: newId(), text, created: Date.now() });
   await saveProject(project);
@@ -1653,7 +1718,7 @@ async function startProjectChat(project, text) {
   await send();
 }
 async function deleteProject(project) {
-  if (!confirm(`Delete the project "${project.name}"? Its chats stay in your history, but its instructions, files and memory are removed.`)) return;
+  if (!await askConfirm({ title: 'Delete project?', message: `Delete the project "${project.name}"? Its chats stay in your history, but its instructions, files and memory are removed.`, yes: 'Delete', danger: true })) return;
   for (const chat of chats.filter(c => c.projectId === project.id)) { delete chat.projectId; await db.saveChat(chat); }
   await db.deleteProject(project.id);
   projects = projects.filter(p => p !== project);
@@ -1883,7 +1948,7 @@ async function init() {
   $('chat-usage').onclick = () => { location.hash = 'settings/usage'; };
   for (const b of $('range').children) b.onclick = () => { usageRange = b.dataset.range; renderUsage(); };
   $('clear-usage').onclick = async () => {
-    if (!confirm('Clear the usage history? The counts shown under each reply stay.')) return;
+    if (!await askConfirm({ title: 'Clear usage history?', message: 'The counts shown under each reply stay.', yes: 'Clear', danger: true })) return;
     ledger = []; await db.setKV('usage', ledger); renderUsage();
   };
   $('search').oninput = renderSidebar;
@@ -1908,6 +1973,14 @@ async function init() {
   for (const b of $('settings-page').querySelectorAll('[data-tab]')) {
     b.onclick = () => { history.replaceState(null, '', `#settings/${b.dataset.tab}`); route(); };
   }
+  $('personalization-toggle').onclick = () => {
+    const btn = $('personalization-toggle');
+    const open = btn.getAttribute('aria-expanded') !== 'true';
+    setPersonalizationOpen(open);
+    const tab = location.hash.match(/^#settings\/(\w+)$/)?.[1];
+    if (open && !inPersonalization(tab)) { history.replaceState(null, '', '#settings/personalization'); route(); }
+    else btn.classList.toggle('chosen', !open && inPersonalization(tab));
+  };
   for (const [input, key] of [['system', 'system'], ['temperature', 'temperature'], ['max-tokens', 'maxTokens'], ['search-key', 'searchKey']]) {
     $(input).onchange = async () => { settings[key] = $(input).value; await persist(); toast('Saved'); };
   }
@@ -1925,7 +1998,7 @@ async function init() {
   };
   $('art-view-preview').onclick = () => { artifact.view = 'preview'; renderArtifact(); };
   $('art-view-code').onclick = () => { artifact.view = 'code'; renderArtifact(); };
-  $('art-copy').onclick = () => copy(artifact.code);
+  $('art-copy').onclick = copyArtifact;
   $('art-download').onclick = downloadArtifact;
   $('art-full').onclick = () => $('artifact').classList.toggle('full');
   $('art-close').onclick = closeArtifact;

@@ -411,9 +411,7 @@ dialog.ask button.primary.danger { background:#c0392b; border-color:#c0392b; col
 .file-office > div + div { margin-top: 16px; }
 
 /* ---------- Code editor (desktop app) ---------- */
-.ed-toggle { display:none; }
-body.view-editor .ed-toggle { display:inline-flex; }
-body.view-editor .ed-toggle[aria-pressed="true"] { background:var(--bubble); }
+body.view-editor.ed-no-aside aside { display:none; }
 body.view-editor #chat-usage { display:none; }
 #editor-view { flex:1; min-height:0; display:flex; flex-direction:column; position:relative; }
 #editor-view[hidden] { display:none; }
@@ -422,7 +420,9 @@ body.view-editor #chat-usage { display:none; }
 .ed-gate-ico { color:var(--accent); }
 .ed-gate-box h1 { margin:0; }
 .ed-gate-box progress { width:100%; }
-#ed-app { flex:1; min-height:0; display:flex; --ed-side-w:260px; --ed-chat-w:420px; --ed-bottom-h:200px; }
+#ed-app { flex:1; min-height:0; display:flex; flex-direction:column; --ed-side-w:260px; --ed-chat-w:420px; --ed-bottom-h:200px; }
+#ed-app[hidden] { display:none; }
+#ed-body { flex:1; min-height:0; display:flex; }
 #ed-side { width:var(--ed-side-w); flex:none; display:flex; flex-direction:column; min-width:0; overflow:hidden; background:var(--card); }
 #ed-app.no-side #ed-side, #ed-app.no-side .ed-resizer[data-which="side"] { display:none; }
 #ed-center { flex:1; min-width:0; display:flex; flex-direction:column; }
@@ -488,7 +488,8 @@ body.view-editor #chat-usage { display:none; }
 .ed-st-btn { border:0; background:none; padding:0 4px; font-size:12px; color:inherit; }
 .ed-st-btn:hover { color:var(--text); text-decoration:underline; }
 #ed-chat-head { display:flex; align-items:center; gap:8px; padding:6px 10px; border-bottom:1px solid var(--line); }
-#ed-chat-head select, #ed-chat-head button { font-size:12px; padding:3px 8px; }
+#ed-chat-head select, #ed-chat-head button { font-size:12px; padding:3px 8px; white-space:nowrap; }
+#ed-chat-head .ed-ibtn { padding:4px; }
 #ed-chips { display:flex; flex-wrap:wrap; gap:6px; padding:6px 10px 0; order:2; }
 #ed-chips button { font-size:12px; padding:2px 10px; border-radius:99px; }
 #ed-chat #scroller { order:1; }
@@ -508,3 +509,29 @@ body.view-editor #chat-usage { display:none; }
 /* buttons on chat code blocks, only while the editor package makes sense (desktop) */
 .edit-code, .apply-code { display:none; }
 body.desktop .edit-code, body.desktop.view-editor .apply-code { display:inline-block; }
+
+/* title bar, activity bar, welcome (like the reference screenshots) */
+#ed-titlebar { display:flex; align-items:center; gap:6px; padding:3px 8px; border-bottom:1px solid var(--line); background:var(--card); }
+#ed-cmdbox { width:min(420px,40%); min-width:140px; text-align:center; padding:2px 12px; font-size:13px; color:var(--muted); background:var(--bg); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+#ed-cmdbox:hover { color:var(--text); border-color:var(--accent); }
+.ed-tb-group { display:flex; gap:2px; }
+#ed-titlebar .ed-ibtn.active { color:var(--accent); background:var(--bubble); }
+#ed-activity { width:46px; flex:none; display:flex; flex-direction:column; align-items:center; gap:6px; padding:8px 0; background:var(--card); border-right:1px solid var(--line); }
+#ed-activity .ed-ibtn { padding:9px; border-radius:8px; position:relative; }
+#ed-activity .ed-ibtn svg { width:24px; height:24px; }
+#ed-activity .ed-ibtn.active { color:var(--accent); background:var(--bubble); }
+#ed-activity .ed-ibtn.active::before { content:''; position:absolute; left:-6px; top:8px; bottom:8px; width:3px; border-radius:2px; background:var(--accent); }
+.ed-side-top { padding:8px 12px 2px; }
+.ed-side-title { font-size:12px; letter-spacing:.06em; text-transform:uppercase; color:var(--muted); }
+.ed-view { display:flex; flex-direction:column; min-height:0; flex:1; }
+.ed-view[hidden] { display:none; }
+.ed-run { padding:12px; gap:10px; align-items:flex-start; }
+.ed-folder { border:0; background:none; padding:2px 4px; font-weight:700; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:left; border-radius:6px; }
+.ed-folder:hover { background:var(--bubble); }
+.ed-watermark { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; color:var(--line); opacity:.55; pointer-events:none; }
+.ed-welcome { position:relative; display:flex; flex-direction:column; gap:6px; width:min(340px,86%); }
+.ed-welcome-row { display:flex; justify-content:space-between; align-items:center; border:0; background:none; padding:5px 8px; border-radius:6px; color:var(--text); }
+.ed-welcome-row:hover { background:var(--bubble); }
+.ed-keys { display:flex; gap:4px; }
+.ed-keys kbd { font:12px ui-monospace,Consolas,monospace; padding:1px 7px; border:1px solid var(--line); border-radius:5px; background:var(--card); color:var(--muted); }
+#ed-status { background:var(--card); }

@@ -2,12 +2,13 @@
 // and moves the normal chat into its right-hand panel, so the same chats, models and Usage keep working.
 import { askConfirm, askChoice, askText } from '../dialogs.js';
 import { $, el, icon, iconButton, popMenu, closeMenu } from './dom.js';
+const VIEWS = [['files', 'files', 'Explorer (Ctrl+Shift+E)', 'Explorer'], ['search', 'search', 'Search (Ctrl+Shift+F)', 'Search'], ['run', 'play', 'Run', 'Run']];
 import { workspaceApi, norm, join, dirname, basename, extname, isInside, moved, looksBinary, sizeLabel } from './fs.js';
 import * as host from './host.js';
 import { createExplorer } from './explorer.js';
 import { createAi } from './ai.js';
 
-const DEFAULTS = { side: true, chat: true, bottom: false, sideW: 260, chatW: 420, bottomH: 200, fontSize: 14, tabSize: 2, wordWrap: false, minimap: true, autosave: false, recents: [], session: null };
+const DEFAULTS = { view: 'files', asideHidden: false, side: true, chat: true, bottom: false, sideW: 260, chatW: 420, bottomH: 200, fontSize: 14, tabSize: 2, wordWrap: false, minimap: true, autosave: false, recents: [], session: null };
 const RUN = { js: 'node', mjs: 'node', cjs: 'node', py: 'python', sh: 'bash', ts: 'npx tsx', rb: 'ruby', php: 'php', go: 'go run', ps1: 'powershell -File', bat: 'cmd /c' };
 const SKIP_DIRS = /^(node_modules|\.git|target|dist|build|__pycache__|\.venv|\.next)$/;
 const BIG_FILE = 5 * 1024 * 1024;
@@ -45,32 +46,50 @@ export function initEditor(app) {
     ui.side = el('div', { id: 'ed-side' });
     ui.center = el('div', { id: 'ed-center' });
     ui.chat = el('div', { id: 'ed-chat' });
-    ui.app = el('div', { id: 'ed-app', hidden: true }, ui.side,
-      resizer('side'), ui.center, resizer('chat'), ui.chat);
-    view.append(ui.gate, ui.app);
 
-    // side panel: Files / Search
-    ui.folderName = el('b', { className: 'ed-folder', textContent: 'No folder' });
-    ui.tabFiles = el('button', { type: 'button', textContent: 'Files', className: 'chosen', onclick: () => sideTab('files') });
-    ui.tabSearch = el('button', { type: 'button', textContent: 'Search', onclick: () => sideTab('search') });
+    // title bar: the buttons that hide and show the panels
+    ui.tbAside = iconButton('menu', 'Hide or show the KHAN Chat sidebar (chats and projects)', () => toggleAside());
+    ui.cmdBox = el('button', { type: 'button', id: 'ed-cmdbox', title: 'Go to file (Ctrl+P)', onclick: () => quickOpen() });
+    ui.tbSide = iconButton('panelLeft', 'Hide or show the side panel (Ctrl+B)', () => setPanel('side'));
+    ui.tbBottom = iconButton('panelBottom', 'Hide or show the bottom panel (Ctrl+`)', () => setPanel('bottom'));
+    ui.tbChat = iconButton('panelRight', 'Hide or show the chat (Ctrl+J)', () => setPanel('chat'));
+    ui.titlebar = el('div', { id: 'ed-titlebar' }, ui.tbAside, el('span', { className: 'spacer' }), ui.cmdBox, el('span', { className: 'spacer' }),
+      el('span', { className: 'ed-tb-group' }, ui.tbSide, ui.tbBottom, ui.tbChat));
+
+    // activity bar: one icon for each side view. Clicking the open one closes the side panel.
+    ui.act = {};
+    ui.activity = el('div', { id: 'ed-activity', role: 'toolbar', 'aria-orientation': 'vertical', 'aria-label': 'Views' },
+      ...VIEWS.map(([id, ico, title]) => (ui.act[id] = iconButton(ico, title, () => showView(id), { dataset: { view: id } }))),
+      el('span', { className: 'spacer' }),
+      iconButton('gear', 'Editor settings', e => settingsMenu(e)));
+
+    // side panel views: Explorer, Search, Run
+    ui.folderName = el('button', { type: 'button', className: 'ed-folder', textContent: 'No folder', onclick: e => folderMenu(e) });
     ui.tree = el('div', { className: 'ed-tree-box', tabIndex: 0 });
     ui.searchBox = buildSearch();
-    ui.side.append(
-      el('div', { className: 'ed-side-head' }, ui.folderName, el('span', { className: 'spacer' }),
-        iconButton('newfile', 'New file', () => explorer.create(explorer.selectedDir(), false)),
-        iconButton('newfolder', 'New folder', () => explorer.create(explorer.selectedDir(), true)),
-        iconButton('refresh', 'Refresh', () => explorer.refresh()),
-        iconButton('collapse', 'Collapse all', () => explorer.collapseAll())),
-      el('div', { className: 'ed-side-tabs' }, ui.tabFiles, ui.tabSearch),
-      ui.tree, ui.searchBox.root);
-    ui.openBtn = el('button', { type: 'button', className: 'primary', textContent: 'Open folder…', onclick: e => folderMenu(e) });
-    ui.side.append(el('div', { className: 'ed-side-foot' }, ui.openBtn));
+    ui.runInfo = el('p', { className: 'hint' });
+    ui.runGo = el('button', { type: 'button', className: 'primary', textContent: 'Run', onclick: () => runActive() });
+    ui.sideTitle = el('span', { className: 'ed-side-title' });
+    ui.views = {
+      files: el('div', { className: 'ed-view' },
+        el('div', { className: 'ed-side-head' }, ui.folderName, el('span', { className: 'spacer' }),
+          iconButton('newfile', 'New file', () => explorer.create(explorer.selectedDir(), false)),
+          iconButton('newfolder', 'New folder', () => explorer.create(explorer.selectedDir(), true)),
+          iconButton('refresh', 'Refresh', () => explorer.refresh()),
+          iconButton('collapse', 'Collapse all', () => explorer.collapseAll())),
+        ui.tree),
+      search: ui.searchBox.root,
+      run: el('div', { className: 'ed-view ed-run' }, ui.runInfo, ui.runGo,
+        el('p', { className: 'hint', textContent: 'The result appears in the Output panel at the bottom. Commands run on your computer, hidden, and stop after 60 seconds.' })),
+    };
+    ui.side.append(el('div', { className: 'ed-side-top' }, ui.sideTitle), ...Object.values(ui.views));
+    ui.body = el('div', { id: 'ed-body' }, ui.activity, ui.side, resizer('side'), ui.center, resizer('chat'), ui.chat);
+    ui.app = el('div', { id: 'ed-app', hidden: true }, ui.titlebar, ui.body);
+    view.append(ui.gate, ui.app);
 
     // center: tabs, stage, bottom panel, status
     ui.tabs = el('div', { id: 'ed-tabs', role: 'tablist' });
     ui.runBtn = iconButton('play', 'Run this file (needs the program installed)', () => runActive());
-    ui.setBtn = iconButton('gear', 'Editor settings', e => settingsMenu(e));
-    ui.cmdBtn = iconButton('search', 'Quick open (Ctrl+P)', () => quickOpen());
     ui.monaco = el('div', { id: 'ed-monaco' });
     ui.empty = el('div', { id: 'ed-empty' });
     ui.stage = el('div', { id: 'ed-stage' }, ui.monaco, ui.empty);
@@ -86,16 +105,18 @@ export function initEditor(app) {
     ui.stPos = el('span'); ui.stLang = el('span'); ui.stEol = el('span'); ui.stDirty = el('span');
     ui.stProb = el('button', { type: 'button', className: 'ed-st-btn', onclick: () => { setPanel('bottom', true); bottomTab('problems'); } });
     ui.stAi = el('button', { type: 'button', className: 'ed-st-btn', onclick: () => undoAi(), title: 'Undo the changes the assistant made' });
-    ui.status = el('div', { id: 'ed-status' }, ui.stPath, el('span', { className: 'spacer' }), ui.stAi, ui.stProb, ui.stDirty, ui.stPos, ui.stLang, ui.stEol);
+    ui.status = el('div', { id: 'ed-status' }, ui.stProb, ui.stAi, ui.stPath, el('span', { className: 'spacer' }), ui.stDirty, ui.stPos, ui.stLang, ui.stEol);
     ui.center.append(
-      el('div', { id: 'ed-tabbar' }, ui.tabs, ui.runBtn, ui.cmdBtn, ui.setBtn),
+      el('div', { id: 'ed-tabbar' }, ui.tabs, ui.runBtn),
       ui.stage, resizer('bottom'), ui.bottom, ui.status);
 
     // chat panel header and quick actions (the real chat is moved in by showChat)
     ui.modeSel = el('select', { 'aria-label': 'When the assistant changes files', onchange: e => { app.settings().toolsMode = e.target.value; app.persist(); } },
       el('option', { value: 'manual', textContent: 'Review each change' }), el('option', { value: 'auto', textContent: 'Apply changes automatically' }));
     ui.undoBtn = el('button', { type: 'button', textContent: 'Undo AI changes', onclick: () => undoAi() });
-    ui.chatHead = el('div', { id: 'ed-chat-head' }, el('b', { textContent: 'Chat' }), el('span', { className: 'spacer' }), ui.modeSel, ui.undoBtn);
+    ui.chatHead = el('div', { id: 'ed-chat-head' }, el('b', { textContent: 'Chat' }), el('span', { className: 'spacer' }), ui.modeSel, ui.undoBtn,
+      iconButton('plus', 'New chat', () => document.getElementById('new-chat').click()),
+      iconButton('close', 'Close the chat panel (Ctrl+J)', () => setPanel('chat', false)));
     ui.chips = el('div', { id: 'ed-chips' }, ...CHIPS.map(([label, prompt]) => el('button', { type: 'button', textContent: label, onclick: () => sendPrompt(prompt) })));
     ui.chat.append(ui.chatHead);
 
@@ -121,8 +142,6 @@ export function initEditor(app) {
     addEventListener('beforeunload', () => { if (st.ed) remember(); });
     new MutationObserver(() => syncTheme()).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
     ui.empty.addEventListener('click', e => { const b = e.target.closest('button'); if (b?.dataset.act === 'open') folderMenu(e); });
-    $('ed-toggle-side').onclick = () => setPanel('side');
-    $('ed-toggle-chat').onclick = () => setPanel('chat');
   }
 
   function resizer(which) {
@@ -146,16 +165,25 @@ export function initEditor(app) {
   function layout() {
     if (!st.built) return;
     const c = cfg();
+    if (!VIEWS.some(v => v[0] === c.view)) c.view = 'files';
     ui.app.style.setProperty('--ed-side-w', c.side ? c.sideW + 'px' : '0px');
     ui.app.style.setProperty('--ed-chat-w', c.chat ? c.chatW + 'px' : '0px');
     ui.app.style.setProperty('--ed-bottom-h', c.bottomH + 'px');
     ui.app.classList.toggle('no-side', !c.side);
     ui.app.classList.toggle('no-chat', !c.chat);
     ui.app.classList.toggle('no-bottom', !c.bottom);
-    $('ed-toggle-side').setAttribute('aria-pressed', String(c.side));
-    $('ed-toggle-chat').setAttribute('aria-pressed', String(c.chat));
-    $('ed-toggle-side').title = c.side ? 'Hide the side panel (Ctrl+B)' : 'Show the side panel (Ctrl+B)';
-    $('ed-toggle-chat').title = c.chat ? 'Hide the chat (Ctrl+J)' : 'Show the chat (Ctrl+J)';
+    for (const [id, , , title] of VIEWS) {
+      ui.views[id].hidden = id !== c.view;
+      const on = c.side && id === c.view;
+      ui.act[id].classList.toggle('active', on);
+      ui.act[id].setAttribute('aria-pressed', String(on));
+      if (id === c.view) ui.sideTitle.textContent = title;
+    }
+    for (const [btn, key] of [[ui.tbSide, 'side'], [ui.tbBottom, 'bottom'], [ui.tbChat, 'chat']]) {
+      btn.classList.toggle('active', !!c[key]); btn.setAttribute('aria-pressed', String(!!c[key]));
+    }
+    ui.tbAside.classList.toggle('active', !c.asideHidden); ui.tbAside.setAttribute('aria-pressed', String(!c.asideHidden));
+    document.body.classList.toggle('ed-no-aside', st.open && !!c.asideHidden);
     st.ed?.layout();
   }
   function setPanel(which, on) {
@@ -164,14 +192,21 @@ export function initEditor(app) {
     layout(); persistSoon();
     if (which === 'chat' && c.chat) app.mount.input.focus();
   }
-
-  function sideTab(tab) {
-    ui.tabFiles.classList.toggle('chosen', tab === 'files');
-    ui.tabSearch.classList.toggle('chosen', tab === 'search');
-    ui.tree.hidden = tab !== 'files';
-    ui.searchBox.root.hidden = tab !== 'search';
-    if (tab === 'search') { setPanel('side', true); ui.searchBox.focus(); }
+  /** Clicking an activity icon opens its view; clicking the open one closes the side panel. */
+  function showView(view) {
+    const c = cfg();
+    if (c.side && c.view === view) c.side = false;
+    else { c.view = view; c.side = true; }
+    layout(); persistSoon();
+    if (c.side && view === 'search') ui.searchBox.focus();
+    if (c.side && view === 'files') ui.tree.focus();
   }
+  function toggleAside() {
+    const c = cfg();
+    c.asideHidden = !c.asideHidden;
+    layout(); persistSoon();
+  }
+
   function bottomTab(tab) {
     ui.btabOut.classList.toggle('chosen', tab === 'out');
     ui.btabPro.classList.toggle('chosen', tab === 'problems');
@@ -196,7 +231,7 @@ export function initEditor(app) {
     st.open = false;
     ai?.cancelReview();
     if (st.ed) remember();
-    document.body.classList.remove('view-editor');
+    document.body.classList.remove('view-editor', 'ed-no-aside');
     app.mount.view.hidden = true;
     showChat(false);
   }
@@ -279,12 +314,15 @@ export function initEditor(app) {
   }
 
   function renderEmpty() {
-    ui.empty.replaceChildren(
-      el('div', { className: 'ed-empty-box' },
-        el('h2', { textContent: st.root ? basename(st.root.replace(/[\\/]+$/, '')) : 'Open a folder to begin' }),
-        el('p', { className: 'hint', textContent: st.root ? 'Pick a file on the left, or press Ctrl+P to find one.' : 'The folder you open here is also the folder the assistant works in.' }),
-        el('button', { type: 'button', className: 'primary', textContent: st.root ? 'Open another folder…' : 'Open folder…', dataset: { act: 'open' } }),
-        el('p', { className: 'hint', textContent: 'Edit with KHAN: Alt+K · Ask about selection: Alt+L · Commands: Ctrl+Shift+P' })));
+    const row = (label, keys, fn) => el('button', { type: 'button', className: 'ed-welcome-row', onclick: fn },
+      el('span', { textContent: label }), el('span', { className: 'ed-keys' }, ...keys.map(k => el('kbd', { textContent: k }))));
+    const logo = el('div', { className: 'ed-watermark', innerHTML: icon('code', 220) });
+    ui.empty.replaceChildren(logo, el('div', { className: 'ed-welcome' },
+      ...(st.root ? [] : [el('button', { type: 'button', className: 'primary', textContent: 'Open folder…', dataset: { act: 'open' } })]),
+      row('Open Chat', ['Ctrl', 'J'], () => setPanel('chat', true)),
+      row('Go to File', ['Ctrl', 'P'], () => quickOpen()),
+      row('Show All Commands', ['Ctrl', 'Shift', 'P'], () => commandPalette()),
+      row('Edit with KHAN', ['Alt', 'K'], () => toast('Open a file, select some code, then press Alt+K.'))));
   }
 
   async function setFolder(root, { restore = false } = {}) {
@@ -293,7 +331,8 @@ export function initEditor(app) {
     if (st.ed && st.root && !await closeAll()) return false;
     st.root = root; st.index = null; st.saved.clear(); ai.clear();
     st.ws = root ? workspaceApi(root) : null;
-    ui.folderName.textContent = root ? basename(root.replace(/[\\/]+$/, '')) || root : 'No folder';
+    ui.folderName.textContent = root ? basename(root.replace(/[\\/]+$/, '')) || root : 'Open folder…';
+    ui.cmdBox.textContent = root ? basename(root.replace(/[\\/]+$/, '')) || root : 'KHAN Editor';
     ui.folderName.title = root;
     await explorer.setRoot(st.ws);
     renderEmpty(); renderTabs(); status();
@@ -472,6 +511,8 @@ export function initEditor(app) {
     ui.stAi.hidden = !n; ui.stAi.textContent = `Undo ${n} AI ${n === 1 ? 'change' : 'changes'}`;
     ui.undoBtn.disabled = !n;
     ui.runBtn.disabled = !path || !RUN[extname(path)];
+    ui.runGo.disabled = ui.runBtn.disabled;
+    ui.runInfo.textContent = !path ? 'Open a file which can be run.' : RUN[extname(path)] ? `Run ${basename(path)} with: ${RUN[extname(path)]}` : `${basename(path)} cannot be run from here. You can run JavaScript, Python, TypeScript, shell, Ruby, PHP, Go, PowerShell and batch files.`;
   }
   function renderProblems() {
     const marks = st.ed.markers().filter(m => m.severity === 'error' || m.severity === 'warning');
@@ -525,7 +566,7 @@ export function initEditor(app) {
     const root = el('div', { className: 'ed-search', hidden: true }, el('div', { className: 'ed-search-row' }, input, caseBtn), results);
     return { root, focus: () => { input.focus(); input.select(); }, setQuery: q => { input.value = q; run(); } };
   }
-  function searchFor(text) { sideTab('search'); if (text) ui.searchBox.setQuery(text); }
+  function searchFor(text) { const c = cfg(); c.view = 'search'; c.side = true; layout(); persistSoon(); ui.searchBox.focus(); if (text) ui.searchBox.setQuery(text); }
 
   async function fileIndex() {
     if (st.index) return st.index;
@@ -559,7 +600,7 @@ export function initEditor(app) {
       ['Open folder…', pickFolder], ['Go to file…', quickOpen],
       ['Save', () => save()], ['Save all', saveAll], ['Close tab', () => act && closeFile(act)], ['Close all tabs', closeAll],
       ['New file', () => explorer.create(explorer.selectedDir(), false)], ['New folder', () => explorer.create(explorer.selectedDir(), true)],
-      ['Search in files', () => searchFor()], ['Toggle side panel', () => setPanel('side')], ['Toggle chat', () => setPanel('chat')],
+      ['Search in files', () => searchFor()], ['Toggle side panel', () => setPanel('side')], ['Toggle the KHAN Chat sidebar', toggleAside], ['Toggle chat', () => setPanel('chat')],
       ['Toggle bottom panel', () => setPanel('bottom')], ['Run this file', runActive],
       ['Edit with KHAN (Alt+K)', () => ai.inlineEdit()], ['Ask KHAN about the selection (Alt+L)', askAbout],
       ['Undo AI changes', undoAi], ['Restore the last deleted file', restoreDeleted],
@@ -647,6 +688,7 @@ export function initEditor(app) {
     else if (ctrl && !e.shiftKey && k === 'j') fn = () => setPanel('chat');
     else if (ctrl && (k === '`' || e.code === 'Backquote')) fn = () => setPanel('bottom');
     else if (ctrl && e.shiftKey && k === 'f') fn = () => searchFor(st.ed.selection()?.empty === false ? st.ed.selection().text.split('\n')[0] : '');
+    else if (ctrl && e.shiftKey && k === 'e') fn = () => { const c = cfg(); c.view = 'files'; c.side = true; layout(); persistSoon(); ui.tree.focus(); };
     else if (ctrl && !e.shiftKey && k === 's') fn = () => save();
     else if (e.altKey && !ctrl && k === 'k') fn = () => ai.inlineEdit();
     else if (e.altKey && !ctrl && k === 'l') fn = askAbout;

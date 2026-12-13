@@ -66,7 +66,7 @@ const ctx = await browser.newContext({ viewport: { width: 1500, height: 900 } })
 const page = await ctx.newPage();
 const errors = [];
 page.on('pageerror', e => errors.push(String(e)));
-page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+page.on('console', m => { if (m.type() === 'error' && !/api\.github\.com|Failed to load resource/.test(m.text())) errors.push(m.text()); });
 await page.addInitScript(fakeDesktop, stubJs);
 await page.addInitScript(() => { try { indexedDB.deleteDatabase('khanchat'); } catch {} });
 
@@ -104,6 +104,7 @@ check('editor opens at #editor', await wait(() => location.hash === '#editor' &&
 check('chat moved into the right panel', await wait(() => document.getElementById('ed-chat').contains(document.getElementById('scroller')) && document.getElementById('ed-chat').contains(document.getElementById('composer-wrap'))));
 check('explorer lists the folder', await wait(() => /README\.md/.test(document.getElementById('ed-side').innerText) && /src/.test(document.getElementById('ed-side').innerText)));
 
+if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT.replace('.png', '-empty.png') });
 // Open a file
 await page.getByRole('button', { name: 'README.md' }).first().click();
 check('opening a file adds a tab and shows the text', await wait(() => document.querySelector('.ed-tab.active')?.innerText.includes('README.md') && document.querySelector('.stub-monaco').value === '# Demo\n'));
@@ -129,13 +130,33 @@ check('search in files lists matches', await wait(() => /notes\/todo\.txt/.test(
 await page.locator('.ed-hit').first().click();
 check('clicking a match opens the file', await wait(() => document.querySelector('.ed-tab.active')?.innerText.includes('todo.txt')));
 
-// Panels
-await page.click('#ed-toggle-side');
-check('side panel toggle hides the explorer', await wait(() => document.getElementById('ed-app').classList.contains('no-side') && document.getElementById('ed-side').offsetWidth === 0));
-await page.click('#ed-toggle-chat');
-check('chat toggle hides the chat panel', await wait(() => document.getElementById('ed-app').classList.contains('no-chat') && document.getElementById('ed-chat').offsetWidth === 0));
-await page.click('#ed-toggle-side'); await page.click('#ed-toggle-chat');
-check('both panels come back', await wait(() => document.getElementById('ed-side').offsetWidth > 100 && document.getElementById('ed-chat').offsetWidth > 100));
+// Panels: activity bar icons open and close the side panel, like VS Code
+const sideW = () => page.evaluate(() => document.getElementById('ed-side').offsetWidth);
+check('no toggle icons are left in the page header', await page.locator('header #ed-toggle-side, header #ed-toggle-chat').count() === 0);
+await page.click('#ed-activity [data-view=files]');   // Search was showing, so this switches to Explorer
+await wait(() => !document.querySelector('.ed-tree-box').closest('.ed-view').hidden);
+await page.click('#ed-activity [data-view=files]');
+check('clicking the open Explorer icon closes the side panel', await wait(() => document.getElementById('ed-side').offsetWidth === 0));
+await page.click('#ed-activity [data-view=files]');
+check('clicking it again opens the Explorer', await wait(() => document.getElementById('ed-side').offsetWidth > 100 && !document.querySelector('.ed-tree-box').hidden));
+await page.click('#ed-activity [data-view=search]');
+check('the Search icon switches the panel to Search', await wait(() => !document.querySelector('.ed-search').hidden && document.querySelector('.ed-tree-box').closest('.ed-view').hidden));
+await page.click('#ed-activity [data-view=run]');
+check('the Run icon shows the Run view', await wait(() => /Run/.test(document.querySelector('.ed-run').innerText) && !document.querySelector('.ed-run').hidden));
+await page.click('#ed-activity [data-view=files]');
+await page.click('#ed-titlebar .ed-tb-group button:nth-child(3)');
+check('title bar button hides the chat panel', await wait(() => document.getElementById('ed-chat').offsetWidth === 0));
+await page.click('#ed-titlebar .ed-tb-group button:nth-child(3)');
+check('and shows it again', await wait(() => document.getElementById('ed-chat').offsetWidth > 100));
+await page.click('#ed-chat-head button[title^="Close the chat"]');
+check('the chat panel has its own close button', await wait(() => document.getElementById('ed-chat').offsetWidth === 0));
+await page.keyboard.press('Control+j');
+check('Ctrl+J brings the chat back', await wait(() => document.getElementById('ed-chat').offsetWidth > 100));
+const asideW = () => page.evaluate(() => document.querySelector('aside').offsetWidth);
+await page.click('#ed-titlebar > button:first-child');
+check('title bar button hides the KHAN Chat sidebar (chats, projects)', await wait(() => document.querySelector('aside').offsetWidth === 0));
+await page.click('#ed-titlebar > button:first-child');
+check('and shows it again', await wait(() => document.querySelector('aside').offsetWidth > 100));
 
 // AI change: review (Manual) then Accept
 const result = page.evaluate(() => document.getElementById('editor-view').khanEditor.change({ tool: 'edit_file', path: 'src/app.js', old: 'const a = 1;', new: 'const a = 2;' }, { auto: false }));
@@ -155,6 +176,7 @@ check('status bar offers undo', await wait(() => /Undo 2 AI changes/.test(docume
 await page.evaluate(() => document.getElementById('editor-view').khanEditor.undo());
 check('Undo AI changes restores the old file and removes the new one', await wait(() => window.__files.get('src/app.js') === 'const a = 1;\nconsole.log(a);\n' && !window.__files.has('src/auto.js')));
 
+if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
 // Context for the assistant
 const ctxText = await page.evaluate(() => document.getElementById('editor-view').khanEditor.context());
 check('assistant context names the folder, active file and tabs', /Open tabs:/.test(ctxText) && /Active file:/.test(ctxText), ctxText.slice(0, 200));

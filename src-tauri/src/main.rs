@@ -113,6 +113,9 @@ const SANDBOX_LIMIT_SECS: u64 = 90;
 
 /// Runs a prepared command, stops it after `secs` seconds, and returns its output as text.
 fn run_limited(cmd: &mut Command, secs: u64) -> Result<String, String> {
+    // On Windows a command started from a window app would flash a black console window; this keeps it hidden.
+    #[cfg(windows)]
+    { use std::os::windows::process::CommandExt; cmd.creation_flags(0x0800_0000); }   // CREATE_NO_WINDOW
     let mut child = cmd
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

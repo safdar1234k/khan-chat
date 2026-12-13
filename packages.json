@@ -57,6 +57,36 @@
           "size": 1034872
         }
       }
+    },
+    {
+      "id": "editor",
+      "name": "KHAN Editor",
+      "kind": "editor",
+      "description": "The code editor for KHAN Chat: tabs, syntax colours, error hints, search, diffs and AI help on your own files and folders. Everything runs on your computer.",
+      "version": "1.0.0",
+      "minApp": "0.5.4",
+      "assets": {
+        "linux": {
+          "url": "https://github.com/safdar1234k/khan-chat/releases/download/editor-v1.0.0/khan-editor.tar.gz",
+          "sha256": "b326d6eaa0dcd94058cca0ae3355028cb2f90b7e3cf3b32eab35176a8db485bd",
+          "size": 3095005
+        },
+        "windows": {
+          "url": "https://github.com/safdar1234k/khan-chat/releases/download/editor-v1.0.0/khan-editor.tar.gz",
+          "sha256": "b326d6eaa0dcd94058cca0ae3355028cb2f90b7e3cf3b32eab35176a8db485bd",
+          "size": 3095005
+        },
+        "mac-x64": {
+          "url": "https://github.com/safdar1234k/khan-chat/releases/download/editor-v1.0.0/khan-editor.tar.gz",
+          "sha256": "b326d6eaa0dcd94058cca0ae3355028cb2f90b7e3cf3b32eab35176a8db485bd",
+          "size": 3095005
+        },
+        "mac-arm": {
+          "url": "https://github.com/safdar1234k/khan-chat/releases/download/editor-v1.0.0/khan-editor.tar.gz",
+          "sha256": "b326d6eaa0dcd94058cca0ae3355028cb2f90b7e3cf3b32eab35176a8db485bd",
+          "size": 3095005
+        }
+      }
     }
   ]
 }

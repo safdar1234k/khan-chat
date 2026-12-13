@@ -6,6 +6,9 @@ name: Editor package
 # First run: leave "Publish" off to only build and test. Turn it on once the desktop app that can use the
 # editor (0.6.0 or later) has been released, because older apps cannot use this package.
 on:
+  push:
+    branches: [code-editor]   # only builds and tests; it never publishes
+    paths: ['editor-package/**', 'js/editor/**', 'js/tools.js', '.github/workflows/editor-package.yml']
   workflow_dispatch:
     inputs:
       version:

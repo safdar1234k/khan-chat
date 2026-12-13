@@ -28,10 +28,14 @@ function platformKey(macType) {
   return '';
 }
 
+const parts = v => String(v || '').replace(/^\D+/, '').split('.').map(n => parseInt(n, 10) || 0);
+const atLeast = (a, b) => { if (!a) return true; const x = parts(a), y = parts(b); for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); return true; };
+
 export const sandboxConnected = settings => !!settings.packages?.sandbox?.connected;
 
 export function initPackages({ getSettings, persist, toast, onChange }) {
-  let registry = null, installed = {}, loadError = '', macType = 'arm';
+  let registry = null, installed = {}, loadError = '', macType = 'arm', appVersion = '';
+  tauri()?.app?.getVersion?.().then(v => { appVersion = v; }, () => {});
   const busy = new Map(); // id -> { done, total } while downloading
 
   async function refreshInstalled() {
@@ -119,8 +123,10 @@ export function initPackages({ getSettings, persist, toast, onChange }) {
       const b = busy.get(pkg.id), pct = b.total ? Math.min(100, Math.round(b.done / b.total * 100)) : 0;
       row.append(h('progress', { max: '100', value: String(pct) }), h('span', { className: 'hint', textContent: b.total ? `${pct}% of ${mb(b.total)}` : 'Downloading…' }));
     } else if (!app) { row.append(h('button', { type: 'button', disabled: '', textContent: 'Desktop app only' })); note.textContent = 'Packages are downloaded in the KHAN Chat desktop app.'; }
-    else if (have && pkg.kind === 'preview') {
+    else if (pkg.minApp && !atLeast(appVersion, pkg.minApp)) { row.append(h('button', { type: 'button', disabled: '', textContent: `Needs app ${pkg.minApp} or newer` })); note.textContent = appVersion ? `This is app ${appVersion}. Update the desktop app first (Settings, Update).` : 'Update the desktop app first (Settings, Update).'; }
+    else if (have && (pkg.kind === 'preview' || pkg.kind === 'editor')) {
       row.append(h('span', { className: 'badge', textContent: 'Installed ✓' }));
+      if (pkg.kind === 'editor') row.append(h('button', { type: 'button', className: 'primary', textContent: 'Open editor', onclick: () => { location.hash = 'editor'; } }));
       if (pkg.version && have.version !== pkg.version && asset) row.append(h('button', { type: 'button', textContent: `Update to ${pkg.version}`, onclick: () => install(pkg, asset) }));
       row.append(h('button', { type: 'button', textContent: 'Remove', onclick: () => remove(pkg) }));
     }

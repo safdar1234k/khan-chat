@@ -54,8 +54,8 @@ export function fmtSize(bytes) {
 const ICON_FILE = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/></svg>';
 
 /** The card shown in a reply for one file. open(file) shows the preview, save(file) saves a copy. */
-export function fileCard(file, { open, save }) {
-  const { ext, label } = fileKind(file.path);
+export function fileCard(file, { open, save, edit }) {
+  const { ext, label, kind } = fileKind(file.path);
   const icon = h('span', { className: 'filecard-icon' });
   icon.innerHTML = ICON_FILE;
   const size = fmtSize(file.size);
@@ -65,7 +65,9 @@ export function fileCard(file, { open, save }) {
       h('b', { textContent: fileName(file.path) }),
       h('small', { textContent: [label, ext && ext.toUpperCase(), size].filter(Boolean).join(' · ') })));
   const saveBtn = h('button', { type: 'button', className: 'filecard-save', textContent: 'Save', title: 'Save a copy of this file', onclick: () => save(file) });
-  return h('div', { className: 'filecard' }, main, saveBtn);
+  const editBtn = edit && ['text', 'code', 'markdown', 'html', 'svg', 'csv', 'json'].includes(kind)
+    ? h('button', { type: 'button', className: 'filecard-save', textContent: 'Edit', title: 'Open in the code editor', onclick: () => edit(file) }) : null;
+  return h('div', { className: 'filecard' }, main, ...(editBtn ? [editBtn] : []), saveBtn);
 }
 
 /** Loads a file's content: { text } for a file the assistant wrote, otherwise reads it from the workspace. */

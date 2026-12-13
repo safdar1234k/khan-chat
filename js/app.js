@@ -1,11 +1,12 @@
 import { initPackages, sandboxConnected } from './packages.js';
 import { askConfirm, askText } from './dialogs.js';
 import { fileCard, fileKind, fileName, loadFile, saveFile, imageToPng, previewNode, TWO_VIEW_KINDS, snapshotFolder, newFiles, filesFor } from './files.js';
-import { TOOL_PROMPT, TOOL_NAMES, toolsAvailable, findCalls, isRisky, describe, runTool, stripTool, toolLabel, toolText, SANDBOX_PROMPT, describeChanges, hasChanges } from './tools.js';
-import * as db from './db.js?v=22';
-import { PROVIDERS, listModels, streamChat, supportsEffort, generateImage, isImageModel, IMAGE_ORDER, IMAGE_DEFAULTS, NATIVE_SEARCH, webSearch, isChatListed, byNewest } from './providers.js?v=22';
-import { estimateTokens, fmtTokens, fmtCost, priceKey, priceFor, costOf, summarize, chartSVG } from './usage.js?v=22';
+import { TOOL_PROMPT, TOOL_NAMES, toolsAvailable, findCalls, isRisky, describe, runTool, stripTool, toolLabel, toolText, SANDBOX_PROMPT, EDITOR_TOOL_PROMPT, describeChanges, hasChanges } from './tools.js';
+import * as db from './db.js?v=23';
+import { PROVIDERS, listModels, streamChat, supportsEffort, generateImage, isImageModel, IMAGE_ORDER, IMAGE_DEFAULTS, NATIVE_SEARCH, webSearch, isChatListed, byNewest } from './providers.js?v=23';
+import { estimateTokens, fmtTokens, fmtCost, priceKey, priceFor, costOf, summarize, chartSVG } from './usage.js?v=23';
 import { render } from './markdown.js';
+import { initEditor } from './editor/index.js';
 
 const $ = id => document.getElementById(id);
 const el = (tag, props = {}, ...children) => {
@@ -554,7 +555,7 @@ function toolRow(message, call, result) {
     open ? openTools.add(message) : openTools.delete(message);
   };
   const made = filesFor(call, result, state, text);
-  const cards = made.length ? [el('div', { className: 'filecards' }, ...made.map(f => fileCard(f, { open: openFile, save: saveMadeFile })))] : [];
+  const cards = made.length ? [el('div', { className: 'filecards' }, ...made.map(f => fileCard(f, { open: openFile, save: saveMadeFile, edit: IS_APP && (!f.root || f.root === settings.toolsFolder) ? f => editor?.openFile(f.path) : undefined })))] : [];
   return el('div', { className: 'toolrow' }, head, detail, ...cards);
 }
 function agentNode(items) {
@@ -1016,7 +1017,7 @@ async function generate(chat, { search = false } = {}) {
   const model = selectedModel();
   const history = sendable(chat.messages);
   const project = chat.projectId && projectById(chat.projectId);
-  let system = [settings.system, project && projectContext(project), chat.kind === 'artifact' && ARTIFACT_PROMPT, toolsOn() && TOOL_PROMPT, toolsOn() && inSandbox() && SANDBOX_PROMPT].filter(Boolean).join('\n\n');
+  let system = [settings.system, project && projectContext(project), chat.kind === 'artifact' && ARTIFACT_PROMPT, toolsOn() && TOOL_PROMPT, toolsOn() && inSandbox() && SANDBOX_PROMPT, editorActive() && EDITOR_TOOL_PROMPT, editorActive() && editor.context()].filter(Boolean).join('\n\n');
   const reply = { role: 'assistant', content: '', model, provider: providerId };
   chat.messages.push(reply);
   chat.updated = Date.now();
@@ -1085,8 +1086,11 @@ async function generate(chat, { search = false } = {}) {
   return reply;
 }
 let packages = null;
-const inSandbox = () => settings.toolsWhere === 'sandbox' && sandboxConnected(settings);
-const toolsOn = () => settings.toolsOn && toolsAvailable() && (inSandbox() || !!settings.toolsFolder);
+let editor = null;   // the code editor (desktop app), created in init()
+const editorActive = () => !!editor?.isOpen();
+// While the editor is open every tool works on the real folder the editor shows, never on a sandbox copy.
+const inSandbox = () => settings.toolsWhere === 'sandbox' && sandboxConnected(settings) && !editorActive();
+const toolsOn = () => (settings.toolsOn || editorActive()) && toolsAvailable() && (inSandbox() || !!settings.toolsFolder);
 async function runInSandbox(call) {
   const invoke = window.__TAURI__.core.invoke;
   const perms = settings.packages?.sandbox?.perms || {};
@@ -1133,15 +1137,21 @@ async function toolStepInner(chat, call) {
   let result, made = [];
   if (call.tool === 'invalid') result = `Error: ${call.error}`;
   else {
-    const ask = settings.toolsMode !== 'auto' || isRisky(call);
+    const viaEditor = editorActive() && (call.tool === 'write_file' || call.tool === 'edit_file');
+    const ask = !viaEditor && (settings.toolsMode !== 'auto' || isRisky(call));
     let allowed = true;
     if (ask) allowed = await askBar(`${isRisky(call) ? 'Careful: ' : ''}Allow this? ${describe(call).slice(0, 140)}`, 'Allow', 'Deny');
     if (!allowed) result = 'The user denied this action.';
     else {
       const finishWatch = call.tool === 'run_command' ? await watchFiles() : null;
-      try { result = inSandbox() ? await runInSandbox(call) : await runTool(settings.toolsFolder, call); }
+      try {
+        // In the editor, file changes go through its review view (or are applied and remembered for "Undo AI changes").
+        if (viaEditor) result = await editor.change(call, { auto: settings.toolsMode === 'auto' });
+        else result = inSandbox() ? await runInSandbox(call) : await runTool(settings.toolsFolder, call);
+      }
       catch (e) { result = `Error: ${e?.message || e}`; }
       if (finishWatch) made = await finishWatch();
+      if (editorActive() && !viaEditor) await editor.syncDisk().catch(() => {});
     }
   }
   if (current !== chat) return;
@@ -1149,6 +1159,22 @@ async function toolStepInner(chat, call) {
   await store(chat);
   await generate(chat);
 }
+// One short model call outside the chat (used by the editor's Alt+K). It still counts in Usage.
+async function quickComplete(system, user) {
+  if (!ready()) throw new Error('Choose a model first.');
+  const providerId = settings.provider, model = selectedModel();
+  const messages = [{ role: 'user', content: user }];
+  const reply = { role: 'assistant', content: '', model, provider: providerId };
+  const stream = streamChat(providerId, settings.keys[providerId], {
+    model, messages, system, temperature: settings.temperature, maxTokens: settings.maxTokens,
+    onUsage: u => { reply.usage = { ...reply.usage, ...Object.fromEntries(Object.entries(u).filter(([, v]) => v != null)) }; },
+  });
+  for await (const piece of stream) reply.content += piece;
+  finishUsage(reply, system, messages, {});
+  return reply.content;
+}
+const FENCE_EXT = { javascript: 'js', typescript: 'ts', python: 'py', bash: 'sh', shell: 'sh', rust: 'rs', markdown: 'md', yaml: 'yml', csharp: 'cs', 'c++': 'cpp', ruby: 'rb', golang: 'go' };
+const fenceExt = lang => { const l = String(lang || '').toLowerCase().trim(); return /^[a-z0-9+#]{1,10}$/.test(l) && l !== 'code' ? (FENCE_EXT[l] || l.replace(/[^a-z0-9]/g, '')) : 'txt'; };
 async function send() {
   const raw = $('input').value.trim();
   if (!raw && !pending.length) return;
@@ -1295,6 +1321,7 @@ function route() {
   const compare = hash === '#compare';
   const artifactsPage = hash === '#artifacts';
   document.body.classList.toggle('view-projects', !!view || compare || artifactsPage);
+  if (editor) { if (hash === '#editor' || (match && settingsFrom === 'editor')) editor.show(); else editor.hide(); }
   $('projects-view').hidden = !view;
   $('compare-view').hidden = !compare;
   $('artifacts-view').hidden = !artifactsPage;
@@ -1391,13 +1418,16 @@ async function renderDownload() {
     main.append(p, a);
   }
 }
+let settingsFrom = null;   // 'editor' when Settings was opened from the code editor, so Back returns there
 function openSettings() {
+  settingsFrom = location.hash === '#editor' ? 'editor' : (location.hash.startsWith('#settings') ? settingsFrom : null);
   stopVoice(); closePop();
   closeMenu();
   document.body.classList.remove('menu-open');
   location.hash = 'settings/models';
 }
 function closeSettings() {
+  if (settingsFrom === 'editor') { settingsFrom = null; location.hash = 'editor'; return; }
   history.replaceState(null, '', location.pathname + location.search);
   route();
 }
@@ -1985,12 +2015,27 @@ async function init() {
     $(input).onchange = async () => { settings[key] = $(input).value; await persist(); toast('Saved'); };
   }
   addEventListener('hashchange', route);
+  document.body.classList.toggle('desktop', IS_APP);
+  if (IS_APP) {
+    $('editor-btn').hidden = false;
+    $('editor-btn').onclick = () => { document.body.classList.remove('menu-open'); location.hash = 'editor'; };
+    editor = initEditor({
+      settings: () => settings, persist, toast, quick: quickComplete,
+      mount: { view: $('editor-view'), scroller: $('scroller'), composerWrap: $('composer-wrap'), input: $('input'), composer: $('composer'), main: document.querySelector('main') },
+    });
+  }
   route();
   $('export').onclick = exportData;
   $('import').onclick = () => $('import-file').click();
   $('import-file').onchange = e => { if (e.target.files[0]) importData(e.target.files[0]); e.target.value = ''; };
   $('messages').onclick = $('compare-view').onclick = e => {
     if (e.target.classList.contains('copy-code')) copy(e.target.closest('.code').querySelector('code').textContent);
+    if (e.target.classList.contains('edit-code') || e.target.classList.contains('apply-code')) {
+      const box = e.target.closest('.code');
+      const code = box.querySelector('code').textContent, lang = box.querySelector('.code-head span').textContent;
+      if (e.target.classList.contains('apply-code')) editor?.applyCode(code);
+      else editor?.newFileWith(`snippet.${fenceExt(lang)}`, code);
+    }
     if (e.target.classList.contains('preview-code')) {
       const box = e.target.closest('.code');
       openArtifact(box.querySelector('code').textContent, box.querySelector('.code-head span').textContent);

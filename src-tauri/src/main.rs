@@ -7,6 +7,7 @@ use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+mod editor_fs;
 mod files;
 mod sandbox;
 #[allow(dead_code)]
@@ -150,6 +151,106 @@ async fn ws_run(root: String, command: String) -> Result<String, String> {
     let mut cmd = { let mut c = Command::new("sh"); c.args(["-c", &command]); c };
     cmd.current_dir(Path::new(&root));
     run_limited(&mut cmd, HOST_LIMIT_SECS)
+}
+
+// ---------- Code editor: file management inside the workspace folder ----------
+
+fn entry_json(e: &editor_fs::Entry) -> serde_json::Value {
+    serde_json::json!({ "name": e.name, "dir": e.is_dir, "size": e.size, "modified": e.modified })
+}
+
+/// The workspace folder itself can never be renamed, copied over, moved or deleted from the editor.
+fn not_root(root: &Path, full: &Path) -> Result<(), String> {
+    if full == root { Err("The workspace folder itself cannot be changed from here.".into()) } else { Ok(()) }
+}
+
+/// A path as the editor writes it: / separators, no leading ./ or /.
+fn rel_of(path: &str) -> String {
+    path.replace('\\', "/").trim_start_matches("./").trim_matches('/').to_string()
+}
+
+#[tauri::command]
+async fn ws_readdir(root: String, path: String) -> Result<String, String> {
+    let (_, dir) = inside(&root, &path)?;
+    let (rows, truncated) = editor_fs::readdir(&dir)?;
+    let list: Vec<serde_json::Value> = rows.iter().map(entry_json).collect();
+    Ok(serde_json::json!({ "entries": list, "truncated": truncated }).to_string())
+}
+
+/// Size and modified time of one file or folder, or the text "null" when it does not exist.
+#[tauri::command]
+async fn ws_stat(root: String, path: String) -> Result<String, String> {
+    let (_, full) = inside(&root, &path)?;
+    Ok(match editor_fs::stat(&full) { Some(e) => entry_json(&e).to_string(), None => "null".to_string() })
+}
+
+#[tauri::command]
+async fn ws_mkdir(root: String, path: String) -> Result<String, String> {
+    let (r, full) = inside(&root, &path)?;
+    not_root(&r, &full)?;
+    editor_fs::mkdir(&full)?;
+    Ok(format!("Made folder {path}"))
+}
+
+#[tauri::command]
+async fn ws_rename(root: String, from: String, to: String) -> Result<String, String> {
+    let (r, a) = inside(&root, &from)?;
+    let (_, b) = inside(&root, &to)?;
+    not_root(&r, &a)?;
+    not_root(&r, &b)?;
+    editor_fs::rename(&a, &b)?;
+    Ok(format!("Moved {from} to {to}"))
+}
+
+#[tauri::command]
+async fn ws_copy(root: String, from: String, to: String) -> Result<String, String> {
+    let (r, a) = inside(&root, &from)?;
+    let (_, b) = inside(&root, &to)?;
+    not_root(&r, &b)?;
+    editor_fs::copy(&a, &b)?;
+    Ok(format!("Copied {from} to {to}"))
+}
+
+fn trash_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    Ok(data_root(app)?.join("trash"))
+}
+
+/// Moves a file or folder to the app's trash folder (not deleted for good). Returns the id that restores it.
+#[tauri::command]
+async fn ws_trash(app: tauri::AppHandle, root: String, path: String) -> Result<String, String> {
+    let (r, full) = inside(&root, &path)?;
+    not_root(&r, &full)?;
+    editor_fs::trash(&full, &trash_dir(&app)?, &rel_of(&path))
+}
+
+/// Puts a trashed item back where it came from. Returns that path.
+#[tauri::command]
+async fn ws_restore(app: tauri::AppHandle, root: String, id: String) -> Result<String, String> {
+    let dir = trash_dir(&app)?;
+    let origin = editor_fs::trash_origin(&dir, &id)?;
+    let (_, dest) = inside(&root, &origin)?;
+    editor_fs::restore(&dir, &id, &dest)?;
+    Ok(origin)
+}
+
+/// Writes a file whose bytes come as base64 text (pictures and other files that are not text).
+#[tauri::command]
+async fn ws_write_base64(root: String, path: String, data: String) -> Result<String, String> {
+    let (r, full) = inside(&root, &path)?;
+    not_root(&r, &full)?;
+    let n = editor_fs::write_base64(&full, &data)?;
+    Ok(format!("Wrote {n} bytes to {path}"))
+}
+
+/// Finds lines that contain the text in the workspace's text files.
+#[tauri::command]
+async fn ws_search(root: String, query: String, match_case: bool) -> Result<String, String> {
+    let (r, _) = inside(&root, "")?;
+    let (hits, truncated) = editor_fs::search(&r, &query, match_case)?;
+    let list: Vec<serde_json::Value> = hits.iter()
+        .map(|h| serde_json::json!({ "path": h.path, "line": h.line, "text": h.text }))
+        .collect();
+    Ok(serde_json::json!({ "hits": list, "truncated": truncated }).to_string())
 }
 
 // ---------- Packages (optional add-ons the user downloads in Settings > Packages) ----------
@@ -438,7 +539,7 @@ fn main() {
         .plugin(tauri_plugin_http::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![ws_list, ws_read, ws_write, ws_snapshot, ws_read_bytes, ws_run,pkg_install, pkg_import, pkg_list, pkg_read_file, pkg_remove, sbx_prepare, sbx_work, sbx_run, sbx_changes, sbx_resolve, sbx_reset]);
+        .invoke_handler(tauri::generate_handler![ws_list, ws_read, ws_write, ws_snapshot, ws_read_bytes, ws_run, ws_readdir, ws_stat, ws_mkdir, ws_rename, ws_copy, ws_trash, ws_restore, ws_write_base64, ws_search, pkg_install, pkg_import, pkg_list, pkg_read_file, pkg_remove, sbx_prepare, sbx_work, sbx_run, sbx_changes, sbx_resolve, sbx_reset]);
 
     #[cfg(feature = "updater")]
     let builder = builder

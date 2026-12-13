@@ -9,5 +9,8 @@ if (patched === html) throw new Error('CSP connect-src not found');
 // The Preview package's scripts are loaded from blob: addresses made by the app itself.
 const patched2 = patched.replace("script-src 'self';", "script-src 'self' blob:;");
 if (patched2 === patched) throw new Error('CSP script-src not found');
-writeFileSync('dist/index.html', patched2);
+// The Editor package starts its background workers from blob: addresses and keeps its icon font inside its CSS.
+const patched3 = patched2.replace("object-src 'none';", "object-src 'none'; worker-src blob:; font-src data: blob:;");
+if (patched3 === patched2) throw new Error('CSP object-src not found');
+writeFileSync('dist/index.html', patched3);
 console.log('dist ready');

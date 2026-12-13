@@ -60,3 +60,35 @@ export const askConfirm = ({ title, message = '', yes = 'OK', no = 'Cancel', dan
 /** Asks for some text. Resolves with the text, or null when cancelled. */
 export const askText = ({ title, message = '', value = '', yes = 'Save', no = 'Cancel', multiline = false, maxLength }) =>
   open({ title, message, field: { value, multiline, maxLength }, yes, no, danger: false, cancelValue: null });
+
+/**
+ * Asks a question with several buttons. choices: [{ label, value, primary, danger }].
+ * Resolves with the chosen value, or null for Esc or a click outside.
+ */
+export function askChoice({ title, message = '', choices }) {
+  const run = () => new Promise(resolve => {
+    const dlg = document.createElement('dialog');
+    dlg.className = 'ask';
+    const form = document.createElement('form');
+    form.append(Object.assign(document.createElement('h2'), { textContent: title }));
+    if (message) form.append(Object.assign(document.createElement('p'), { textContent: message }));
+    const row = Object.assign(document.createElement('div'), { className: 'row end' });
+    row.style.flexWrap = 'wrap';
+    let done = false;
+    const finish = value => { if (done) return; done = true; dlg.close(); dlg.remove(); resolve(value); };
+    for (const c of choices) {
+      const b = Object.assign(document.createElement('button'), { type: 'button', textContent: c.label, className: (c.primary ? 'primary' : '') + (c.danger ? ' danger' : '') });
+      b.addEventListener('click', () => finish(c.value));
+      row.append(b);
+    }
+    form.append(row);
+    dlg.append(form);
+    document.body.append(dlg);
+    dlg.addEventListener('cancel', e => { e.preventDefault(); finish(null); });
+    dlg.showModal();
+    (row.querySelector('.primary') || row.lastElementChild)?.focus();
+  });
+  const next = queue.then(run, run);
+  queue = next.catch(() => {});
+  return next;
+}

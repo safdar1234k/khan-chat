@@ -1,0 +1,14 @@
+{
+  "name": "khan-editor",
+  "version": "1.0.0",
+  "private": true,
+  "description": "The KHAN Chat Editor package: the Monaco code editor, built into a few flat files.",
+  "scripts": { "build": "node build.mjs", "test": "node test.mjs", "test:host": "node host-test.mjs" },
+  "dependencies": {
+    "monaco-editor": "0.52.2"
+  },
+  "devDependencies": {
+    "esbuild": "0.24.0",
+    "playwright": "1.49.0"
+  }
+}

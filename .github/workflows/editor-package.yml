@@ -1,0 +1,94 @@
+name: Editor package
+
+# Builds the KHAN Editor package (the Monaco code editor), tests it in a real browser, and lists it
+# in packages.json. The package is not part of the installer: people download it in Settings, Packages.
+# Run it by hand: Actions > Editor package > Run workflow.
+# First run: leave "Publish" off to only build and test. Turn it on once the desktop app that can use the
+# editor (0.6.0 or later) has been released, because older apps cannot use this package.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Package version
+        default: "1.0.0"
+      min_app:
+        description: Oldest desktop app version that can use it
+        default: "0.6.0"
+      publish:
+        description: Publish and list it (turn off to only build and test)
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+
+      - name: Install libraries
+        working-directory: editor-package
+        run: npm install --no-audit --no-fund
+
+      - name: Build
+        working-directory: editor-package
+        run: |
+          npm run build
+          ls -l dist
+
+      - name: Test the editor in a real browser
+        working-directory: editor-package
+        run: |
+          npx playwright install --with-deps chromium
+          npm test
+
+      - name: Test the app side with a stand-in editor
+        working-directory: editor-package
+        run: npm run test:host
+
+      - name: Pack
+        working-directory: editor-package
+        run: |
+          tar -czf ../khan-editor.tar.gz -C dist editor.js editor.css editor.worker.js json.worker.js css.worker.js html.worker.js ts.worker.js
+          ls -l ../khan-editor.tar.gz
+          tar -tzf ../khan-editor.tar.gz
+
+      - name: Publish and list the package
+        if: ${{ inputs.publish }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          MIN_APP: ${{ inputs.min_app }}
+        run: |
+          set -e
+          TAG="editor-v$VERSION"
+          gh release view "$TAG" >/dev/null 2>&1 && gh release delete "$TAG" --yes --cleanup-tag || true
+          gh release create "$TAG" khan-editor.tar.gz --latest=false --title "KHAN Editor $VERSION" \
+            --notes "Optional add-on for KHAN Chat desktop. Download it in Settings, Packages, or from the Code editor page. Adds the code editor."
+          SHA=$(sha256sum khan-editor.tar.gz | cut -d' ' -f1)
+          SIZE=$(stat -c %s khan-editor.tar.gz)
+          python3 - <<PY
+          import json
+          d = json.load(open('packages.json'))
+          url = 'https://github.com/${{ github.repository }}/releases/download/$TAG/khan-editor.tar.gz'
+          asset = {'url': url, 'sha256': '$SHA', 'size': $SIZE}
+          entry = {
+            'id': 'editor', 'name': 'KHAN Editor', 'kind': 'editor',
+            'description': 'The code editor for KHAN Chat: tabs, syntax colours, error hints, search, diffs and AI help on your own files and folders. Everything runs on your computer.',
+            'version': '$VERSION',
+            'minApp': '$MIN_APP',
+            'assets': {k: asset for k in ['linux', 'windows', 'mac-x64', 'mac-arm']},
+          }
+          d['packages'] = [p for p in d['packages'] if p['id'] != 'editor'] + [entry]
+          json.dump(d, open('packages.json', 'w'), indent=2)
+          PY
+          git config user.name "Safdar Munir"
+          git config user.email "safdarmunir00001@gmail.com"
+          git add packages.json
+          git commit -m "List KHAN Editor $VERSION in packages.json"
+          git pull --rebase origin main
+          git push origin HEAD:main

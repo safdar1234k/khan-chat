@@ -45,7 +45,7 @@ export function render(source) {
       while (i < lines.length && !lines[i].trim().startsWith(m[1])) code.push(lines[i++]);
       i++;
       const previewable = /^(html?|svg)$/i.test(m[2]);
-      html += `<div class="code"><div class="code-head"><span>${esc(m[2] || 'code')}</span><span>${previewable ? '<button type="button" class="preview-code">Preview</button>' : ''}<button type="button" class="copy-code">Copy</button></span></div><pre><code>${highlight(code.join('\n'), m[2])}</code></pre></div>`;
+      html += `<div class="code"><div class="code-head"><span>${esc(m[2] || 'code')}</span><span>${previewable ? '<button type="button" class="preview-code">Preview</button>' : ''}<button type="button" class="apply-code" title="Replace the selection in the open file, after you review it">Apply</button><button type="button" class="edit-code" title="Put this code in a new file in the code editor">Open in editor</button><button type="button" class="copy-code">Copy</button></span></div><pre><code>${highlight(code.join('\n'), m[2])}</code></pre></div>`;
     } else if ((m = line.match(/^(#{1,6})\s+(.*)/))) {
       html += `<h${m[1].length}>${inline(m[2])}</h${m[1].length}>`; i++;
     } else if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) {

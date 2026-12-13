@@ -4,7 +4,7 @@ name: Editor package
 # in packages.json. The package is not part of the installer: people download it in Settings, Packages.
 # Run it by hand: Actions > Editor package > Run workflow.
 # First run: leave "Publish" off to only build and test. Turn it on once the desktop app that can use the
-# editor (0.6.0 or later) has been released, because older apps cannot use this package.
+# editor (0.5.4 or later) has been released, because older apps cannot use this package.
 on:
   push:
     branches: [code-editor]   # only builds and tests; it never publishes
@@ -16,7 +16,7 @@ on:
         default: "1.0.0"
       min_app:
         description: Oldest desktop app version that can use it
-        default: "0.6.0"
+        default: "0.5.4"
       publish:
         description: Publish and list it (turn off to only build and test)
         type: boolean

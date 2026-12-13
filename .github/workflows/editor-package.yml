@@ -84,6 +84,7 @@ jobs:
             'description': 'The code editor for KHAN Chat: tabs, syntax colours, error hints, search, diffs and AI help on your own files and folders. Everything runs on your computer.',
             'version': '$VERSION',
             'minApp': '$MIN_APP',
+            'status': 'soon',   # apps older than minApp show "Coming soon"; apps new enough ignore this
             'assets': {k: asset for k in ['linux', 'windows', 'mac-x64', 'mac-arm']},
           }
           d['packages'] = [p for p in d['packages'] if p['id'] != 'editor'] + [entry]

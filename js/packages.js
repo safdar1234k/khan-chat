@@ -118,7 +118,7 @@ export function initPackages({ getSettings, persist, toast, onChange }) {
     const row = h('div', { className: 'row' });
     const note = h('p', { className: 'hint' });
     const meta = [pkg.version && `Version ${pkg.version}`, asset?.size && mb(asset.size)].filter(Boolean).join(' · ');
-    if (pkg.status === 'soon') { row.append(h('button', { type: 'button', disabled: '', textContent: 'Coming soon' })); }
+    if (pkg.status === 'soon' && !(pkg.minApp && appVersion && atLeast(appVersion, pkg.minApp))) { row.append(h('button', { type: 'button', disabled: '', textContent: 'Coming soon' })); }
     else if (busy.has(pkg.id)) {
       const b = busy.get(pkg.id), pct = b.total ? Math.min(100, Math.round(b.done / b.total * 100)) : 0;
       row.append(h('progress', { max: '100', value: String(pct) }), h('span', { className: 'hint', textContent: b.total ? `${pct}% of ${mb(b.total)}` : 'Downloading…' }));

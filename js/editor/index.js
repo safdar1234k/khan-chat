@@ -8,7 +8,7 @@ import * as host from './host.js';
 import { createExplorer } from './explorer.js';
 import { createAi } from './ai.js';
 
-const DEFAULTS = { view: 'files', asideHidden: false, side: true, chat: true, bottom: false, sideW: 260, chatW: 420, bottomH: 200, fontSize: 14, tabSize: 2, wordWrap: false, minimap: true, autosave: false, recents: [], session: null };
+const DEFAULTS = { view: 'files', side: true, chat: true, bottom: false, sideW: 260, chatW: 420, bottomH: 200, fontSize: 14, tabSize: 2, wordWrap: false, minimap: true, autosave: false, recents: [], session: null };
 const RUN = { js: 'node', mjs: 'node', cjs: 'node', py: 'python', sh: 'bash', ts: 'npx tsx', rb: 'ruby', php: 'php', go: 'go run', ps1: 'powershell -File', bat: 'cmd /c' };
 const SKIP_DIRS = /^(node_modules|\.git|target|dist|build|__pycache__|\.venv|\.next)$/;
 const BIG_FILE = 5 * 1024 * 1024;
@@ -53,8 +53,9 @@ export function initEditor(app) {
     ui.tbSide = iconButton('panelLeft', 'Hide or show the side panel (Ctrl+B)', () => setPanel('side'));
     ui.tbBottom = iconButton('panelBottom', 'Hide or show the bottom panel (Ctrl+`)', () => setPanel('bottom'));
     ui.tbChat = iconButton('panelRight', 'Hide or show the chat (Ctrl+J)', () => setPanel('chat'));
+    ui.tbClose = iconButton('close', 'Close the editor (your open files are remembered)', () => app.mount.leave());
     ui.titlebar = el('div', { id: 'ed-titlebar' }, ui.tbAside, el('span', { className: 'spacer' }), ui.cmdBox, el('span', { className: 'spacer' }),
-      el('span', { className: 'ed-tb-group' }, ui.tbSide, ui.tbBottom, ui.tbChat));
+      el('span', { className: 'ed-tb-group' }, ui.tbSide, ui.tbBottom, ui.tbChat, ui.tbClose));
 
     // activity bar: one icon for each side view. Clicking the open one closes the side panel.
     ui.act = {};
@@ -115,7 +116,7 @@ export function initEditor(app) {
       el('option', { value: 'manual', textContent: 'Review each change' }), el('option', { value: 'auto', textContent: 'Apply changes automatically' }));
     ui.undoBtn = el('button', { type: 'button', textContent: 'Undo AI changes', onclick: () => undoAi() });
     ui.chatHead = el('div', { id: 'ed-chat-head' }, el('b', { textContent: 'Chat' }), el('span', { className: 'spacer' }), ui.modeSel, ui.undoBtn,
-      iconButton('plus', 'New chat', () => document.getElementById('new-chat').click()),
+      iconButton('plus', 'New chat', () => app.mount.newChat()),
       iconButton('close', 'Close the chat panel (Ctrl+J)', () => setPanel('chat', false)));
     ui.chips = el('div', { id: 'ed-chips' }, ...CHIPS.map(([label, prompt]) => el('button', { type: 'button', textContent: label, onclick: () => sendPrompt(prompt) })));
     ui.chat.append(ui.chatHead);
@@ -182,8 +183,8 @@ export function initEditor(app) {
     for (const [btn, key] of [[ui.tbSide, 'side'], [ui.tbBottom, 'bottom'], [ui.tbChat, 'chat']]) {
       btn.classList.toggle('active', !!c[key]); btn.setAttribute('aria-pressed', String(!!c[key]));
     }
-    ui.tbAside.classList.toggle('active', !c.asideHidden); ui.tbAside.setAttribute('aria-pressed', String(!c.asideHidden));
-    document.body.classList.toggle('ed-no-aside', st.open && !!c.asideHidden);
+    const open = !app.mount.sidebarClosed?.();
+    ui.tbAside.classList.toggle('active', open); ui.tbAside.setAttribute('aria-pressed', String(open));
     st.ed?.layout();
   }
   function setPanel(which, on) {
@@ -201,11 +202,7 @@ export function initEditor(app) {
     if (c.side && view === 'search') ui.searchBox.focus();
     if (c.side && view === 'files') ui.tree.focus();
   }
-  function toggleAside() {
-    const c = cfg();
-    c.asideHidden = !c.asideHidden;
-    layout(); persistSoon();
-  }
+  function toggleAside() { app.mount.toggleSidebar?.(); layout(); }
 
   function bottomTab(tab) {
     ui.btabOut.classList.toggle('chosen', tab === 'out');
@@ -231,7 +228,7 @@ export function initEditor(app) {
     st.open = false;
     ai?.cancelReview();
     if (st.ed) remember();
-    document.body.classList.remove('view-editor', 'ed-no-aside');
+    document.body.classList.remove('view-editor');
     app.mount.view.hidden = true;
     showChat(false);
   }
@@ -601,7 +598,7 @@ export function initEditor(app) {
       ['Save', () => save()], ['Save all', saveAll], ['Close tab', () => act && closeFile(act)], ['Close all tabs', closeAll],
       ['New file', () => explorer.create(explorer.selectedDir(), false)], ['New folder', () => explorer.create(explorer.selectedDir(), true)],
       ['Search in files', () => searchFor()], ['Toggle side panel', () => setPanel('side')], ['Toggle the KHAN Chat sidebar', toggleAside], ['Toggle chat', () => setPanel('chat')],
-      ['Toggle bottom panel', () => setPanel('bottom')], ['Run this file', runActive],
+      ['Toggle bottom panel', () => setPanel('bottom')], ['Close the editor', () => app.mount.leave()], ['Run this file', runActive],
       ['Edit with KHAN (Alt+K)', () => ai.inlineEdit()], ['Ask KHAN about the selection (Alt+L)', askAbout],
       ['Undo AI changes', undoAi], ['Restore the last deleted file', restoreDeleted],
       ['Refresh files', syncDisk], ['Format document', () => st.ed.trigger('editor.action.formatDocument')],

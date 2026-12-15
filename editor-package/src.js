@@ -2,7 +2,9 @@
 // (window.KhanEditor) so the app never touches Monaco directly. Everything runs on the user's computer.
 import * as monaco from 'monaco-editor/esm/vs/editor/editor.main.js';
 
-const VERSION = '1.0.0';
+import { KEYWORDS, SNIPPETS } from './words.js';
+
+const VERSION = '1.0.1';
 
 // The app gives the address of each worker file (blob: addresses it made from the package files).
 let workerUrls = {};
@@ -69,6 +71,7 @@ function create(container, opts = {}) {
     smoothScrolling: true, cursorSmoothCaretAnimation: 'on', fixedOverflowWidgets: true, padding: { top: 8 },
   });
 
+  const splits = [];
   const isDirty = path => { const f = files.get(path); return !!f && f.model.getAlternativeVersionId() !== f.saved; };
 
   function track(path, model) {
@@ -77,6 +80,83 @@ function create(container, opts = {}) {
     model.onDidChangeContent(() => emit('change', path, isDirty(path)));
     return f;
   }
+
+
+  // ---------- Suggestions, hover actions, snippets (set up once per editor) ----------
+  const extSnippets = new Map();   // owner -> [{ language, prefix, body, description }]
+  let inlineFn = null;
+  const kinds = monaco.languages.CompletionItemKind;
+  const FN = /\b(?:def|function|func|fn|fun|sub)\s+([A-Za-z_]\w*)/g, CLS = /\b(?:class|struct|interface|enum|trait|record|module)\s+([A-Za-z_]\w*)/g;
+  const WORD = /[A-Za-z_][A-Za-z0-9_]{2,}/g;
+  const builtIn = new Set(['javascript', 'typescript', 'json', 'jsonc', 'css', 'scss', 'less', 'html', 'handlebars', 'razor']);
+  const disposables = [];
+  // one provider per language that returns this file's names, keywords, snippets and extension snippets together
+  const suggestionsFor = (model, position) => {
+    const lang = model.getLanguageId();
+    const word = model.getWordUntilPosition(position);
+    const range = { startLineNumber: position.lineNumber, endLineNumber: position.lineNumber, startColumn: word.startColumn, endColumn: word.endColumn };
+    const items = [], seen = new Set();
+    const add = (label, kind, extra = {}) => { if (seen.has(label)) return; seen.add(label); items.push({ label, kind, insertText: label, range, ...extra }); };
+    const snip = (label, body, doc, detail) => items.push({ label, kind: kinds.Snippet, insertText: body, insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet, documentation: doc || '', detail, range, sortText: '0' + label });
+    for (const list of extSnippets.values()) for (const sn of list) if (!sn.language || sn.language === lang) snip(sn.prefix, sn.body, sn.description, 'snippet');
+    if (KEYWORDS[lang] && !builtIn.has(lang)) {
+      const text = model.getValue();
+      for (const m of text.matchAll(FN)) add(m[1], kinds.Function, { detail: 'in this file', sortText: '1' + m[1] });
+      for (const m of text.matchAll(CLS)) add(m[1], kinds.Class, { detail: 'in this file', sortText: '1' + m[1] });
+      for (const k of KEYWORDS[lang]) add(k, kinds.Keyword, { sortText: '2' + k });
+      for (const [label, body, doc] of SNIPPETS[lang] || []) snip(label, body, doc, 'snippet');
+      const here = model.getLineContent(position.lineNumber).slice(word.startColumn - 1, word.endColumn - 1);
+      for (const m of text.matchAll(WORD)) if (m[0] !== here) add(m[0], kinds.Variable, { detail: 'in this file', sortText: '3' + m[0] });
+    }
+    return items;
+  };
+  for (const { id: langId } of monaco.languages.getLanguages()) {
+    disposables.push(monaco.languages.registerCompletionItemProvider(langId, { provideCompletionItems: (model, position) => ({ suggestions: suggestionsFor(model, position) }) }));
+  }
+
+  const markerArg = (model, m) => ({ path: pathOf(model), line: m.startLineNumber, column: m.startColumn, endLine: m.endLineNumber, endColumn: m.endColumn, message: m.message, severity: SEVERITY[m.severity] || 'info', source: m.source || '', code: typeof m.code === 'object' ? m.code?.value : m.code });
+  monaco.editor.registerCommand('khan.problem', (_accessor, action, arg) => emit('problem', action, arg));
+  const link = (label, action, arg) => `[${label}](command:khan.problem?${encodeURIComponent(JSON.stringify([action, arg]))})`;
+  // the pop-up when the pointer rests on an underlined mistake: the message, then Fix / View problem / Explain
+  disposables.push(monaco.languages.registerHoverProvider('*', {
+    provideHover(model, position) {
+      if (model.uri.scheme !== 'khan') return null;
+      const hit = monaco.editor.getModelMarkers({ resource: model.uri }).find(m => m.severity >= 4 && position.lineNumber >= m.startLineNumber && position.lineNumber <= m.endLineNumber
+        && (position.lineNumber !== m.startLineNumber || position.column >= m.startColumn) && (position.lineNumber !== m.endLineNumber || position.column <= m.endColumn));
+      if (!hit) return null;
+      const arg = markerArg(model, hit);
+      return { range: new monaco.Range(hit.startLineNumber, hit.startColumn, hit.endLineNumber, hit.endColumn),
+        contents: [{ value: `${link('Fix with KHAN', 'fix', arg)} &nbsp;·&nbsp; ${link('View problem', 'view', arg)} &nbsp;·&nbsp; ${link('Explain', 'explain', arg)}`, isTrusted: true }] };
+    },
+  }));
+  disposables.push(monaco.languages.registerCodeActionProvider('*', {
+    provideCodeActions(model, _range, context) {
+      if (model.uri.scheme !== 'khan') return { actions: [], dispose() {} };
+      const actions = context.markers.filter(m => m.severity >= 4).flatMap(m => {
+        const arg = markerArg(model, m);
+        return [{ title: 'Fix with KHAN', kind: 'quickfix', diagnostics: [m], isPreferred: false, command: { id: 'khan.problem', title: 'Fix with KHAN', arguments: ['fix', arg] } },
+          { title: 'Explain this problem with KHAN', kind: 'quickfix', diagnostics: [m], command: { id: 'khan.problem', title: 'Explain', arguments: ['explain', arg] } }];
+      });
+      return { actions, dispose() {} };
+    },
+  }, { providedCodeActionKinds: ['quickfix'] }));
+  // grey "ghost" text as you type, when the app gives a function for it
+  disposables.push(monaco.languages.registerInlineCompletionsProvider('*', {
+    async provideInlineCompletions(model, position, _ctx, token) {
+      if (!inlineFn || model.uri.scheme !== 'khan') return { items: [] };
+      await new Promise(r => setTimeout(r, 600));
+      if (token.isCancellationRequested) return { items: [] };
+      const ctl = new AbortController();
+      token.onCancellationRequested(() => ctl.abort());
+      const offset = model.getOffsetAt(position), text = model.getValue();
+      try {
+        const out = await inlineFn({ path: pathOf(model), language: model.getLanguageId(), prefix: text.slice(Math.max(0, offset - 3000), offset), suffix: text.slice(offset, offset + 1000), signal: ctl.signal });
+        if (!out || token.isCancellationRequested) return { items: [] };
+        return { items: [{ insertText: out, range: new monaco.Range(position.lineNumber, position.column, position.lineNumber, position.column) }] };
+      } catch { return { items: [] }; }
+    },
+    freeInlineCompletions() {},
+  }));
 
   const api = {
     version: VERSION,
@@ -102,6 +182,7 @@ function create(container, opts = {}) {
       const f = files.get(path);
       if (!f) return;
       if (active === path) { editor.setModel(null); active = null; }
+      for (const v of splits) if (v.path() === path) v.show(null);
       f.model.dispose();
       files.delete(path);
     },
@@ -131,11 +212,14 @@ function create(container, opts = {}) {
       const view = wasActive ? editor.saveViewState() : f.view;
       const text = f.model.getValue();
       if (wasActive) { editor.setModel(null); active = null; }
+      const inSplit = splits.filter(v => v.path() === from);
+      inSplit.forEach(v => v.show(null));
       f.model.dispose();
       files.delete(from);
       const made = track(to, monaco.editor.createModel(text, undefined, uri(to)));
       if (dirty) made.saved = -1;
       made.view = view;
+      inSplit.forEach(v => v.show(to));
       if (wasActive) api.activate(to);
     },
     selection() {
@@ -173,9 +257,43 @@ function create(container, opts = {}) {
     eol(path = active) { return files.get(path)?.model.getEOL() === '\r\n' ? 'CRLF' : 'LF'; },
     markers() {
       return monaco.editor.getModelMarkers({}).filter(m => m.resource.scheme === 'khan').map(m => ({
-        path: m.resource.path.replace(/^\//, ''), line: m.startLineNumber, column: m.startColumn,
-        message: m.message, severity: SEVERITY[m.severity] || 'info',
+        path: m.resource.path.replace(/^\//, ''), line: m.startLineNumber, column: m.startColumn, endLine: m.endLineNumber, endColumn: m.endColumn,
+        message: m.message, severity: SEVERITY[m.severity] || 'info', source: m.source || '',
       }));
+    },
+    /** Marks problems found by the app (for example by a Python check). list: [{ line, column, endLine, endColumn, message, severity: 'error'|'warning'|'info', source }]. An empty list clears them. */
+    setMarkers(path, owner, list) {
+      const f = files.get(path);
+      if (!f) return;
+      const sev = { error: monaco.MarkerSeverity.Error, warning: monaco.MarkerSeverity.Warning, info: monaco.MarkerSeverity.Info };
+      monaco.editor.setModelMarkers(f.model, 'khan-' + owner, (list || []).map(m => {
+        const line = Math.max(1, Math.min(f.model.getLineCount(), m.line | 0 || 1));
+        const col = Math.max(1, m.column | 0 || 1);
+        const end = m.endLine ? { l: Math.min(f.model.getLineCount(), m.endLine | 0), c: Math.max(1, m.endColumn | 0 || col + 1) } : { l: line, c: Math.max(col + 1, f.model.getLineMaxColumn(line)) };
+        return { severity: sev[m.severity] || sev.error, message: String(m.message || ''), source: m.source || owner, startLineNumber: line, startColumn: col, endLineNumber: end.l, endColumn: end.c };
+      }));
+    },
+    /** Snippets from extensions. owner identifies the extension; an empty list removes them. */
+    setSnippets(owner, list) { if (list?.length) extSnippets.set(owner, list); else extSnippets.delete(owner); },
+    /** Adds a colour theme (Monaco theme data: { base, inherit, rules, colors }) and switches to it. */
+    defineTheme(name, data) { monaco.editor.defineTheme(name, data); },
+    useTheme(name) { monaco.editor.setTheme(name || themeName); },
+    /** fn({ path, language, prefix, suffix, signal }) returns text to suggest, or null to turn ghost text off. */
+    setInlineProvider(fn) { inlineFn = fn || null; editor.updateOptions({ inlineSuggest: { enabled: !!fn } }); },
+    /** A second view of the open files next to the first (split editor). Typing in one shows in the other. */
+    split(box) {
+      const second = monaco.editor.create(box, { model: null, automaticLayout: true, theme: themeName, fontSize: editor.getOption(monaco.editor.EditorOption.fontSize),
+        fontFamily: opts.fontFamily || 'ui-monospace, "Cascadia Code", Consolas, Menlo, monospace', minimap: { enabled: false }, scrollBeyondLastLine: false, fixedOverflowWidgets: true, padding: { top: 8 } });
+      let showing = null;
+      const view = {
+        show(path) { const f = files.get(path); showing = f ? path : null; second.setModel(f ? f.model : null); },
+        path: () => showing,
+        layout() { second.layout(); },
+        focus() { second.focus(); },
+        dispose() { second.dispose(); const i = splits.indexOf(view); if (i >= 0) splits.splice(i, 1); },
+      };
+      splits.push(view);
+      return view;
     },
     setOptions(o) {
       const next = {};
@@ -200,7 +318,9 @@ function create(container, opts = {}) {
     focus() { editor.focus(); },
     layout() { editor.layout(); },
     /** Runs one of the editor's own commands, for example "actions.find" or "editor.action.formatDocument". */
-    trigger(id) { editor.focus(); return editor.trigger('khan', id, null); },
+    /** The names the suggestion list would offer at a position (used by tests). */
+    suggestions(path, line, column) { const f = files.get(path); return f ? suggestionsFor(f.model, { lineNumber: line, column }).map(i => i.label) : []; },
+    trigger(id, arg) { editor.focus(); return editor.trigger('khan', id, arg ?? null); },
     addAction({ id, label, keys, menu = true, order = 1, run }) {
       return editor.addAction({
         id, label, keybindings: keys ? [keyBinding(keys)] : undefined,

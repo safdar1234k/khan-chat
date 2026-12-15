@@ -158,6 +158,34 @@ check('title bar button hides the KHAN Chat sidebar (chats, projects)', await wa
 await page.click('#ed-titlebar > button:first-child');
 check('and shows it again', await wait(() => document.querySelector('aside').offsetWidth > 100));
 
+// Sidebar: name, icon, hover opening and its setting
+check('the sidebar shows the KHAN Chat name above New chat', await page.evaluate(() => { const b = document.querySelector('.side-brand'); const n = document.getElementById('new-chat'); return /KHAN Chat/.test(b.innerText) && b.getBoundingClientRect().bottom <= n.getBoundingClientRect().top + 1 && b.querySelector('#side-toggle').getBoundingClientRect().left < b.querySelector('.brand-name').getBoundingClientRect().left; }));
+await page.click('#side-toggle');
+check('the icon closes the sidebar', await wait(() => document.querySelector('aside').offsetWidth === 0 && document.body.classList.contains('side-closed')));
+await page.mouse.move(400, 300); await page.mouse.move(3, 300);
+check('moving the cursor to the left edge opens it', await wait(() => document.body.classList.contains('side-peek') && document.querySelector('aside').offsetWidth > 100));
+await page.mouse.move(40, 300); await page.mouse.move(700, 300, { steps: 12 }); await page.mouse.move(900, 500, { steps: 4 });
+await new Promise(r => setTimeout(r, 1500));
+console.log('STATE', JSON.stringify(await page.evaluate(() => ({ c: document.body.className, w: document.querySelector('aside').offsetWidth, r: document.querySelector('aside').getBoundingClientRect().right, vw: innerWidth, hover: [...document.querySelectorAll(':hover')].map(n => n.tagName + '#' + n.id).join(' ') }))));
+check('moving away closes it again', await wait(() => !document.body.classList.contains('side-peek') && document.querySelector('aside').offsetWidth === 0, undefined, 6000));
+await page.mouse.move(3, 300); await wait(() => document.body.classList.contains('side-peek'));
+await page.click('#side-toggle');
+check('the icon keeps a hover-opened sidebar open', await wait(() => !document.body.classList.contains('side-closed') && document.querySelector('aside').offsetWidth > 100));
+await page.mouse.move(700, 300);
+check('and it stays open after the cursor leaves', await wait(() => document.querySelector('aside').offsetWidth > 100));
+await page.click('#side-toggle'); await page.mouse.move(400, 300);
+await page.evaluate(() => { location.hash = 'settings/personalization'; });
+await page.waitForSelector('#side-hover');
+await page.uncheck('#side-hover');
+await page.evaluate(() => { location.hash = 'editor'; });
+await page.mouse.move(400, 300); await page.mouse.move(3, 300); await page.waitForTimeout(500);
+check('with the setting off the hover does not open it', await page.evaluate(() => document.querySelector('aside').offsetWidth === 0));
+await page.evaluate(() => { location.hash = 'settings/personalization'; });
+await page.waitForSelector('#side-hover'); await page.check('#side-hover');
+await page.evaluate(() => { location.hash = 'editor'; });
+await page.click('#side-open');
+check('the icon in the header opens the sidebar again', await wait(() => document.querySelector('aside').offsetWidth > 100));
+
 // AI change: review (Manual) then Accept
 const result = page.evaluate(() => document.getElementById('editor-view').khanEditor.change({ tool: 'edit_file', path: 'src/app.js', old: 'const a = 1;', new: 'const a = 2;' }, { auto: false }));
 check('manual mode shows the review view', await wait(() => !!document.querySelector('.ed-review .stub-diff-after')));
@@ -181,6 +209,16 @@ if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
 const ctxText = await page.evaluate(() => document.getElementById('editor-view').khanEditor.context());
 check('assistant context names the folder, active file and tabs', /Open tabs:/.test(ctxText) && /Active file:/.test(ctxText), ctxText.slice(0, 200));
 
+// Close button and chats: leaving the editor keeps the open files
+await page.click('#ed-titlebar button[title^="Close the editor"]');
+check('the X in the title bar closes the editor', await wait(() => location.hash === '' && document.getElementById('editor-view').hidden));
+await page.click('#editor-btn');
+check('reopening shows the same open files', await wait(() => document.querySelectorAll('.ed-tab').length >= 4));
+await page.evaluate(() => { document.getElementById('new-chat').click(); });
+check('clicking New chat or a chat leaves the editor', await wait(() => location.hash === '' && document.getElementById('editor-view').hidden));
+await page.click('#editor-btn'); await wait(() => !document.getElementById('ed-app').hidden);
+await page.click('#ed-chat-head button[title="New chat"]');
+check('the + in the editor chat panel stays in the editor', await wait(() => location.hash === '#editor'));
 // Leave the editor: chat goes home
 await page.evaluate(() => { location.hash = ''; });
 check('leaving the editor moves the chat back', await wait(() => document.querySelector('main').contains(document.getElementById('scroller')) && document.getElementById('editor-view').hidden));

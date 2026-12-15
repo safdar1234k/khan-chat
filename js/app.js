@@ -2,9 +2,9 @@ import { initPackages, sandboxConnected } from './packages.js';
 import { askConfirm, askText } from './dialogs.js';
 import { fileCard, fileKind, fileName, loadFile, saveFile, imageToPng, previewNode, TWO_VIEW_KINDS, snapshotFolder, newFiles, filesFor } from './files.js';
 import { TOOL_PROMPT, TOOL_NAMES, toolsAvailable, findCalls, isRisky, describe, runTool, stripTool, toolLabel, toolText, SANDBOX_PROMPT, EDITOR_TOOL_PROMPT, describeChanges, hasChanges } from './tools.js';
-import * as db from './db.js?v=23';
-import { PROVIDERS, listModels, streamChat, supportsEffort, generateImage, isImageModel, IMAGE_ORDER, IMAGE_DEFAULTS, NATIVE_SEARCH, webSearch, isChatListed, byNewest } from './providers.js?v=23';
-import { estimateTokens, fmtTokens, fmtCost, priceKey, priceFor, costOf, summarize, chartSVG } from './usage.js?v=23';
+import * as db from './db.js?v=24';
+import { PROVIDERS, listModels, streamChat, supportsEffort, generateImage, isImageModel, IMAGE_ORDER, IMAGE_DEFAULTS, NATIVE_SEARCH, webSearch, isChatListed, byNewest } from './providers.js?v=24';
+import { estimateTokens, fmtTokens, fmtCost, priceKey, priceFor, costOf, summarize, chartSVG } from './usage.js?v=24';
 import { render } from './markdown.js';
 import { initEditor } from './editor/index.js';
 
@@ -470,10 +470,10 @@ async function keepTempChat(next) {
   chats.push(left);
   try { await db.saveChat(left); toast('Temporary chat saved'); } catch { toast('Could not save. Your device storage may be full.'); }
 }
-function select(chat) {
+function select(chat, inEditor = false) {
   keepTempChat(chat);
   stopVoice();
-  leaveViews();
+  if (!inEditor) leaveViews();
   if (chat) { temporary = false; newChatProject = null; newChatArtifact = false; }
   current = chat;
   document.body.classList.remove('menu-open');
@@ -1303,6 +1303,7 @@ function fillSettings() {
   renderImageSetting();
   $('system').value = settings.system;
   $('search-key').value = settings.searchKey || '';
+  $('side-hover').checked = settings.sideHover !== false;
   $('tools-on').checked = !!settings.toolsOn; $('tools-folder').value = settings.toolsFolder || ''; $('tools-mode').value = settings.toolsMode || 'manual';
   $('tools-where').value = settings.toolsWhere === 'sandbox' && sandboxConnected(settings) ? 'sandbox' : 'host';
   $('tools-where').querySelector('[value=sandbox]').disabled = !sandboxConnected(settings);
@@ -1577,7 +1578,7 @@ function projectContext(project) {
   return parts.join('\n\n');
 }
 function leaveViews() {
-  if (!/^#(project|compare|artifacts)/.test(location.hash)) return;
+  if (!/^#(project|compare|artifacts|editor)/.test(location.hash)) return;
   history.replaceState(null, '', location.pathname + location.search);
   route();
 }
@@ -1915,6 +1916,43 @@ function wireUpdates() {
   setTimeout(startupUpdateCheck, 4000);
 }
 
+// The sidebar (chats and projects): closes with the icon next to the name; while closed it can open
+// when the cursor touches the left edge, and closes again when the cursor leaves it.
+let peekTimer = 0;
+function applySidebar() {
+  const b = document.body.classList;
+  b.toggle('side-closed', !!settings.sideClosed);
+  b.toggle('side-hover', settings.sideHover !== false);
+  if (!settings.sideClosed) b.remove('side-peek');
+}
+function setSidebarClosed(closed) {
+  settings.sideClosed = !!closed;
+  document.body.classList.remove('side-peek');
+  applySidebar(); persist();
+}
+function initSidebar() {
+  applySidebar();
+  $('side-toggle').onclick = () => setSidebarClosed(true);   // while peeking, the icon pins the sidebar open instead (see below)
+  $('side-open').onclick = () => setSidebarClosed(false);
+  const peek = on => {
+    clearTimeout(peekTimer);
+    if (on) document.body.classList.add('side-peek');
+    else peekTimer = setTimeout(() => document.body.classList.remove('side-peek'), 250);
+  };
+  $('side-edge').addEventListener('mouseenter', () => peek(true));
+  document.querySelector('aside').addEventListener('mouseenter', () => { if (document.body.classList.contains('side-peek')) peek(true); });
+  document.querySelector('aside').addEventListener('mouseleave', () => peek(false));
+  // safety net: if the pointer is clearly outside the peeking sidebar, close it even when no leave event came
+  document.addEventListener('mousemove', e => {
+    if (!document.body.classList.contains('side-peek') || peekTimer && e.clientX <= 0) return;
+    if (e.clientX > document.querySelector('aside').getBoundingClientRect().right + 12) peek(false);
+  });
+  $('side-toggle').addEventListener('click', e => {
+    // opened by hovering: the icon keeps it open instead of closing it
+    if (document.body.classList.contains('side-closed') && document.body.classList.contains('side-peek')) { e.stopImmediatePropagation(); setSidebarClosed(false); }
+  }, true);
+  $('side-hover').onchange = async e => { settings.sideHover = e.target.checked; applySidebar(); await persist(); toast('Saved'); };
+}
 async function init() {
   settings = { ...settings, ...(await db.getKV('settings')) };
   chats = await db.allChats();
@@ -1996,6 +2034,7 @@ async function init() {
   if (window.__TAURI__) $('get-app').hidden = true;
   addEventListener('keydown', e => { if (e.key === 'Escape') closeRowMenu(); });
   $('menu').onclick = () => document.body.classList.toggle('menu-open');
+  initSidebar();
   $('shade').onclick = () => document.body.classList.remove('menu-open');
   $('open-settings').onclick = openSettings;
   $('settings-back').onclick = closeSettings;
@@ -2021,7 +2060,9 @@ async function init() {
     $('editor-btn').onclick = () => { document.body.classList.remove('menu-open'); location.hash = 'editor'; };
     editor = initEditor({
       settings: () => settings, persist, toast, quick: quickComplete,
-      mount: { view: $('editor-view'), scroller: $('scroller'), composerWrap: $('composer-wrap'), input: $('input'), composer: $('composer'), main: document.querySelector('main') },
+      mount: { view: $('editor-view'), scroller: $('scroller'), composerWrap: $('composer-wrap'), input: $('input'), composer: $('composer'), main: document.querySelector('main'),
+        leave: leaveViews, newChat: () => { temporary = false; newChatProject = null; newChatArtifact = false; select(null, true); $('input').focus(); },
+        toggleSidebar: () => setSidebarClosed(!settings.sideClosed), sidebarClosed: () => !!settings.sideClosed },
     });
   }
   route();

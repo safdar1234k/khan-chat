@@ -7,7 +7,7 @@ name: Editor package
 # editor (0.5.4 or later) has been released, because older apps cannot use this package.
 on:
   push:
-    branches: [code-editor]   # only builds and tests; it never publishes
+    branches: [code-editor, next-release]   # only builds and tests; it never publishes
     paths: ['editor-package/**', 'js/editor/**', 'js/tools.js', '.github/workflows/editor-package.yml']
   workflow_dispatch:
     inputs:

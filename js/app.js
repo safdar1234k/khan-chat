@@ -1942,6 +1942,11 @@ function initSidebar() {
   $('side-edge').addEventListener('mouseenter', () => peek(true));
   document.querySelector('aside').addEventListener('mouseenter', () => { if (document.body.classList.contains('side-peek')) peek(true); });
   document.querySelector('aside').addEventListener('mouseleave', () => peek(false));
+  // safety net: if the pointer is clearly outside the peeking sidebar, close it even when no leave event came
+  document.addEventListener('mousemove', e => {
+    if (!document.body.classList.contains('side-peek') || peekTimer && e.clientX <= 0) return;
+    if (e.clientX > document.querySelector('aside').getBoundingClientRect().right + 12) peek(false);
+  });
   $('side-toggle').addEventListener('click', e => {
     // opened by hovering: the icon keeps it open instead of closing it
     if (document.body.classList.contains('side-closed') && document.body.classList.contains('side-peek')) { e.stopImmediatePropagation(); setSidebarClosed(false); }

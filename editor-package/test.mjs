@@ -74,6 +74,7 @@ const r = await page.evaluate(async () => {
   ed.reveal('e.py', 4, 4);
   ed.trigger('editor.action.triggerSuggest');
   out.suggestKeyword = await wait(() => /import/.test(visible('.suggest-widget.visible')), 8000).then(() => true, () => false);
+  out.dbg = [ed.position(), ed.language('e.py'), [...document.querySelectorAll('[class*=suggest]')].slice(0, 6).map(n => n.className + ' | ' + (n.innerText || '').slice(0, 80))];
   ed.trigger('hideSuggestWidget');
   ed.setSnippets('t', [{ language: 'python', prefix: 'zzsnip', body: 'print($0)', description: 'test snippet' }]);
   ed.replaceLines('e.py', 4, 4, 'zzs');

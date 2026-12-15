@@ -165,7 +165,8 @@ check('the icon closes the sidebar', await wait(() => document.querySelector('as
 await page.mouse.move(400, 300); await page.mouse.move(3, 300);
 check('moving the cursor to the left edge opens it', await wait(() => document.body.classList.contains('side-peek') && document.querySelector('aside').offsetWidth > 100));
 await page.mouse.move(40, 300); await page.mouse.move(700, 300, { steps: 12 }); await page.mouse.move(900, 500, { steps: 4 });
-console.log('STATE', JSON.stringify(await page.evaluate(() => ({ c: document.body.className, w: document.querySelector('aside').offsetWidth, r: document.querySelector('aside').getBoundingClientRect().right }))));
+await new Promise(r => setTimeout(r, 1500));
+console.log('STATE', JSON.stringify(await page.evaluate(() => ({ c: document.body.className, w: document.querySelector('aside').offsetWidth, r: document.querySelector('aside').getBoundingClientRect().right, vw: innerWidth, hover: [...document.querySelectorAll(':hover')].map(n => n.tagName + '#' + n.id).join(' ') }))));
 check('moving away closes it again', await wait(() => !document.body.classList.contains('side-peek') && document.querySelector('aside').offsetWidth === 0, undefined, 6000));
 await page.mouse.move(3, 300); await wait(() => document.body.classList.contains('side-peek'));
 await page.click('#side-toggle');

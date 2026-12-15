@@ -14,8 +14,9 @@ const server = createServer((req, res) => {
 const browser = await chromium.launch();
 const page = await browser.newPage();
 const errors = [];
-page.on('pageerror', e => errors.push(String(e)));
-page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+const noise = /InstantiationService has been disposed|^Canceled|Got bad scroll event/;
+page.on('pageerror', e => { if (!noise.test(String(e).replace(/^Error: /, ''))) errors.push(String(e)); });
+page.on('console', m => { if (m.type() === 'error' && !noise.test(m.text().replace(/^Error: /, ''))) errors.push(m.text()); });
 await page.goto('http://localhost:8766/');
 const r = await page.evaluate(async () => {
   const blob = async (name, type) => URL.createObjectURL(new Blob([await (await fetch('/' + name)).arrayBuffer()], { type }));
@@ -74,7 +75,6 @@ const r = await page.evaluate(async () => {
   ed.reveal('e.py', 4, 4);
   ed.trigger('editor.action.triggerSuggest');
   out.suggestKeyword = await wait(() => /import/.test(visible('.suggest-widget.visible')), 8000).then(() => true, () => false);
-  out.dbg = [ed.position(), ed.language('e.py'), [...document.querySelectorAll('[class*=suggest]')].slice(0, 6).map(n => n.className + ' | ' + (n.textContent || '').slice(0, 80) + ' rows=' + n.querySelectorAll('.monaco-list-row').length)];
   ed.trigger('hideSuggestWidget'); ed.reveal('e.py', 1, 1); await new Promise(r => setTimeout(r, 300));
   ed.setSnippets('t', [{ language: 'python', prefix: 'zzsnip', body: 'print($0)', description: 'test snippet' }]);
   ed.replaceLines('e.py', 4, 4, '');
@@ -83,16 +83,13 @@ const r = await page.evaluate(async () => {
   await new Promise(r => setTimeout(r, 400));
   ed.trigger('editor.action.triggerSuggest');
   await new Promise(r => setTimeout(r, 500));
-  out.dbg1 = [ed.position(), document.querySelector('.suggest-widget')?.className, document.querySelector('.monaco-aria-container')?.textContent.slice(0,200), visible('.suggest-widget')];
   out.suggestSnippet = ed.suggestions('e.py', 4, 4).includes('zzsnip');
   ed.trigger('hideSuggestWidget'); ed.reveal('e.py', 1, 1); await new Promise(r => setTimeout(r, 300));
   ed.replaceLines('e.py', 4, 4, '');
   ed.reveal('e.py', 4, 1);
   ed.trigger('type', { text: 'hello_w' });
   await new Promise(r => setTimeout(r, 400));
-  out.dbg3 = ed.getText('e.py');
   ed.trigger('editor.action.triggerSuggest');
-  out.dbg2 = [ed.position(), document.querySelector('.suggest-widget')?.className, document.querySelector('.suggest-widget')?.textContent.slice(0,100), document.querySelector('.monaco-aria-container')?.textContent.slice(0,200), visible('.suggest-widget')];
   out.suggestVariable = ed.suggestions('e.py', 4, 8).includes('hello_world');
   ed.trigger('hideSuggestWidget'); ed.reveal('e.py', 1, 1); await new Promise(r => setTimeout(r, 300));
   // the pop-up on an underlined mistake

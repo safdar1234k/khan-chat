@@ -75,7 +75,7 @@ const r = await page.evaluate(async () => {
   ed.trigger('editor.action.triggerSuggest');
   out.suggestKeyword = await wait(() => /import/.test(visible('.suggest-widget.visible')), 8000).then(() => true, () => false);
   out.dbg = [ed.position(), ed.language('e.py'), [...document.querySelectorAll('[class*=suggest]')].slice(0, 6).map(n => n.className + ' | ' + (n.textContent || '').slice(0, 80) + ' rows=' + n.querySelectorAll('.monaco-list-row').length)];
-  ed.trigger('hideSuggestWidget');
+  ed.trigger('hideSuggestWidget'); ed.reveal('e.py', 1, 1); await new Promise(r => setTimeout(r, 300));
   ed.setSnippets('t', [{ language: 'python', prefix: 'zzsnip', body: 'print($0)', description: 'test snippet' }]);
   ed.replaceLines('e.py', 4, 4, 'zzs');
   ed.reveal('e.py', 4, 4);
@@ -84,7 +84,7 @@ const r = await page.evaluate(async () => {
   await new Promise(r => setTimeout(r, 500));
   out.dbg1 = [ed.position(), document.querySelector('.suggest-widget')?.className, document.querySelector('.monaco-aria-container')?.textContent.slice(0,200), visible('.suggest-widget')];
   out.suggestSnippet = await wait(() => /zzsnip/.test(visible('.suggest-widget.visible')), 8000).then(() => true, () => false);
-  ed.trigger('hideSuggestWidget');
+  ed.trigger('hideSuggestWidget'); ed.reveal('e.py', 1, 1); await new Promise(r => setTimeout(r, 300));
   ed.replaceLines('e.py', 4, 4, 'hello_w');
   ed.reveal('e.py', 4, 8);
   await new Promise(r => setTimeout(r, 400));
@@ -92,7 +92,7 @@ const r = await page.evaluate(async () => {
   ed.trigger('editor.action.triggerSuggest');
   out.dbg2 = [ed.position(), document.querySelector('.suggest-widget')?.className, document.querySelector('.suggest-widget')?.textContent.slice(0,100), document.querySelector('.monaco-aria-container')?.textContent.slice(0,200), visible('.suggest-widget')];
   out.suggestVariable = await wait(() => /hello_world/.test(visible('.suggest-widget.visible')), 8000).then(() => true, () => false);
-  ed.trigger('hideSuggestWidget');
+  ed.trigger('hideSuggestWidget'); ed.reveal('e.py', 1, 1); await new Promise(r => setTimeout(r, 300));
   // the pop-up on an underlined mistake
   ed.setMarkers('e.py', 'test', [{ line: 3, column: 1, endColumn: 12, message: 'Something is wrong here', severity: 'error', source: 'test' }]);
   ed.reveal('e.py', 3, 3);

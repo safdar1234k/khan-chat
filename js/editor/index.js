@@ -8,7 +8,7 @@ import * as host from './host.js';
 import { createExplorer } from './explorer.js';
 import { createAi } from './ai.js';
 
-const DEFAULTS = { view: 'files', asideHidden: false, side: true, chat: true, bottom: false, sideW: 260, chatW: 420, bottomH: 200, fontSize: 14, tabSize: 2, wordWrap: false, minimap: true, autosave: false, recents: [], session: null };
+const DEFAULTS = { view: 'files', side: true, chat: true, bottom: false, sideW: 260, chatW: 420, bottomH: 200, fontSize: 14, tabSize: 2, wordWrap: false, minimap: true, autosave: false, recents: [], session: null };
 const RUN = { js: 'node', mjs: 'node', cjs: 'node', py: 'python', sh: 'bash', ts: 'npx tsx', rb: 'ruby', php: 'php', go: 'go run', ps1: 'powershell -File', bat: 'cmd /c' };
 const SKIP_DIRS = /^(node_modules|\.git|target|dist|build|__pycache__|\.venv|\.next)$/;
 const BIG_FILE = 5 * 1024 * 1024;
@@ -182,8 +182,8 @@ export function initEditor(app) {
     for (const [btn, key] of [[ui.tbSide, 'side'], [ui.tbBottom, 'bottom'], [ui.tbChat, 'chat']]) {
       btn.classList.toggle('active', !!c[key]); btn.setAttribute('aria-pressed', String(!!c[key]));
     }
-    ui.tbAside.classList.toggle('active', !c.asideHidden); ui.tbAside.setAttribute('aria-pressed', String(!c.asideHidden));
-    document.body.classList.toggle('ed-no-aside', st.open && !!c.asideHidden);
+    const open = !app.mount.sidebarClosed?.();
+    ui.tbAside.classList.toggle('active', open); ui.tbAside.setAttribute('aria-pressed', String(open));
     st.ed?.layout();
   }
   function setPanel(which, on) {
@@ -201,11 +201,7 @@ export function initEditor(app) {
     if (c.side && view === 'search') ui.searchBox.focus();
     if (c.side && view === 'files') ui.tree.focus();
   }
-  function toggleAside() {
-    const c = cfg();
-    c.asideHidden = !c.asideHidden;
-    layout(); persistSoon();
-  }
+  function toggleAside() { app.mount.toggleSidebar?.(); layout(); }
 
   function bottomTab(tab) {
     ui.btabOut.classList.toggle('chosen', tab === 'out');
@@ -231,7 +227,7 @@ export function initEditor(app) {
     st.open = false;
     ai?.cancelReview();
     if (st.ed) remember();
-    document.body.classList.remove('view-editor', 'ed-no-aside');
+    document.body.classList.remove('view-editor');
     app.mount.view.hidden = true;
     showChat(false);
   }

@@ -13,6 +13,10 @@
 </head>
 <body>
   <aside>
+    <div class="side-brand">
+      <button id="side-toggle" type="button" class="side-ico" aria-label="Close the sidebar" title="Close the sidebar"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M9.5 4.5v15"/></svg></button>
+      <span class="brand-name">KHAN Chat</span>
+    </div>
     <nav class="side-nav">
       <button id="new-chat" type="button"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>New chat</span></button>
       <button id="search-btn" type="button"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg><span>Search</span></button>
@@ -40,10 +44,12 @@
     </div>
   </aside>
   <div id="shade"></div>
+  <div id="side-edge" aria-hidden="true"></div>
   <main>
     <div id="update-banner" hidden><span id="update-text"></span><button type="button" id="update-now" class="primary">Update now</button><button type="button" id="update-notes">What is new</button><button type="button" id="update-later">Later</button></div>
     <header>
       <button id="menu" class="icon" aria-label="Menu">☰</button>
+      <button id="side-open" class="icon-btn" type="button" aria-label="Open the sidebar" title="Open the sidebar"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M9.5 4.5v15"/></svg></button>
       <span class="spacer"></span>
       <button id="chat-usage" class="pill-btn" type="button" hidden></button>
       <button id="artifact-pill" class="pill-btn" type="button" hidden>Artifact builder</button>
@@ -212,6 +218,9 @@
       <div class="panel" data-panel="personalization">
         <h1>Personalization</h1>
         <label>How should the assistant answer you?<textarea id="system" rows="6" placeholder="Example: Answer in simple words. Keep replies short."></textarea></label>
+        <h3>Sidebar</h3>
+        <label class="check"><input type="checkbox" id="side-hover"> When the sidebar is closed, open it while the cursor is at the left edge of the window</label>
+        <p class="hint">It closes again when the cursor leaves it, unless you open it with the icon next to the name. Turn this off to open and close it only with the icon.</p>
         <h3>Files and commands</h3>
         <p class="hint" id="tools-note">Lets the assistant read and write files and run commands, only inside one folder you choose. Available in the desktop app.</p>
         <div id="tools-box">

@@ -158,6 +158,32 @@ check('title bar button hides the KHAN Chat sidebar (chats, projects)', await wa
 await page.click('#ed-titlebar > button:first-child');
 check('and shows it again', await wait(() => document.querySelector('aside').offsetWidth > 100));
 
+// Sidebar: name, icon, hover opening and its setting
+check('the sidebar shows the KHAN Chat name above New chat', await page.evaluate(() => { const b = document.querySelector('.side-brand'); const n = document.getElementById('new-chat'); return /KHAN Chat/.test(b.innerText) && b.getBoundingClientRect().bottom <= n.getBoundingClientRect().top + 1 && b.querySelector('#side-toggle').getBoundingClientRect().left < b.querySelector('.brand-name').getBoundingClientRect().left; }));
+await page.click('#side-toggle');
+check('the icon closes the sidebar', await wait(() => document.querySelector('aside').offsetWidth === 0 && document.body.classList.contains('side-closed')));
+await page.mouse.move(400, 300); await page.mouse.move(3, 300);
+check('moving the cursor to the left edge opens it', await wait(() => document.body.classList.contains('side-peek') && document.querySelector('aside').offsetWidth > 100));
+await page.mouse.move(40, 300); await page.mouse.move(700, 300, { steps: 8 });
+check('moving away closes it again', await wait(() => document.querySelector('aside').offsetWidth === 0, undefined, 3000));
+await page.mouse.move(3, 300); await wait(() => document.body.classList.contains('side-peek'));
+await page.click('#side-toggle');
+check('the icon keeps a hover-opened sidebar open', await wait(() => !document.body.classList.contains('side-closed') && document.querySelector('aside').offsetWidth > 100));
+await page.mouse.move(700, 300);
+check('and it stays open after the cursor leaves', await wait(() => document.querySelector('aside').offsetWidth > 100));
+await page.click('#side-toggle'); await page.mouse.move(400, 300);
+await page.evaluate(() => { location.hash = 'settings/personalization'; });
+await page.waitForSelector('#side-hover');
+await page.uncheck('#side-hover');
+await page.evaluate(() => { location.hash = 'editor'; });
+await page.mouse.move(400, 300); await page.mouse.move(3, 300); await page.waitForTimeout(500);
+check('with the setting off the hover does not open it', await page.evaluate(() => document.querySelector('aside').offsetWidth === 0));
+await page.evaluate(() => { location.hash = 'settings/personalization'; });
+await page.waitForSelector('#side-hover'); await page.check('#side-hover');
+await page.evaluate(() => { location.hash = 'editor'; });
+await page.click('#side-open');
+check('the icon in the header opens the sidebar again', await wait(() => document.querySelector('aside').offsetWidth > 100));
+
 // AI change: review (Manual) then Accept
 const result = page.evaluate(() => document.getElementById('editor-view').khanEditor.change({ tool: 'edit_file', path: 'src/app.js', old: 'const a = 1;', new: 'const a = 2;' }, { auto: false }));
 check('manual mode shows the review view', await wait(() => !!document.querySelector('.ed-review .stub-diff-after')));

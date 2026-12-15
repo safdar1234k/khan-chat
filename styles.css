@@ -411,7 +411,6 @@ dialog.ask button.primary.danger { background:#c0392b; border-color:#c0392b; col
 .file-office > div + div { margin-top: 16px; }
 
 /* ---------- Code editor (desktop app) ---------- */
-body.view-editor.ed-no-aside aside { display:none; }
 body.view-editor #chat-usage { display:none; }
 #editor-view { flex:1; min-height:0; display:flex; flex-direction:column; position:relative; }
 #editor-view[hidden] { display:none; }
@@ -535,3 +534,18 @@ body.desktop .edit-code, body.desktop.view-editor .apply-code { display:inline-b
 .ed-keys { display:flex; gap:4px; }
 .ed-keys kbd { font:12px ui-monospace,Consolas,monospace; padding:1px 7px; border:1px solid var(--line); border-radius:5px; background:var(--card); color:var(--muted); }
 #ed-status { background:var(--card); }
+
+/* sidebar: name, toggle icon, hover opening */
+.side-brand { display:flex; align-items:center; gap:6px; padding:2px 2px 6px; }
+.brand-name { font-weight:700; font-size:18px; letter-spacing:.01em; }
+.side-ico { display:inline-flex; align-items:center; justify-content:center; border:0; background:none; color:inherit; padding:6px; border-radius:8px; }
+.side-ico:hover { background:#ffffff1f; }
+.side-ico svg { width:22px; height:22px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+#side-open, #side-edge { display:none; }
+@media (min-width:761px) {
+  body.side-closed aside { display:none; }
+  body.side-closed #side-open { display:inline-flex; }
+  body.side-closed.side-hover #side-edge { display:block; position:fixed; left:0; top:0; bottom:0; width:10px; z-index:19; }
+  body.side-closed.side-peek aside { display:flex; position:fixed; left:0; top:0; bottom:0; z-index:20; box-shadow:6px 0 24px #0005; }
+}
+@media (max-width:760px) { .side-brand .side-ico { display:none; } }

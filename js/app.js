@@ -1303,6 +1303,7 @@ function fillSettings() {
   renderImageSetting();
   $('system').value = settings.system;
   $('search-key').value = settings.searchKey || '';
+  $('side-hover').checked = settings.sideHover !== false;
   $('tools-on').checked = !!settings.toolsOn; $('tools-folder').value = settings.toolsFolder || ''; $('tools-mode').value = settings.toolsMode || 'manual';
   $('tools-where').value = settings.toolsWhere === 'sandbox' && sandboxConnected(settings) ? 'sandbox' : 'host';
   $('tools-where').querySelector('[value=sandbox]').disabled = !sandboxConnected(settings);
@@ -1915,6 +1916,38 @@ function wireUpdates() {
   setTimeout(startupUpdateCheck, 4000);
 }
 
+// The sidebar (chats and projects): closes with the icon next to the name; while closed it can open
+// when the cursor touches the left edge, and closes again when the cursor leaves it.
+let peekTimer = 0;
+function applySidebar() {
+  const b = document.body.classList;
+  b.toggle('side-closed', !!settings.sideClosed);
+  b.toggle('side-hover', settings.sideHover !== false);
+  if (!settings.sideClosed) b.remove('side-peek');
+}
+function setSidebarClosed(closed) {
+  settings.sideClosed = !!closed;
+  document.body.classList.remove('side-peek');
+  applySidebar(); persist();
+}
+function initSidebar() {
+  applySidebar();
+  $('side-toggle').onclick = () => setSidebarClosed(true);   // while peeking, the icon pins the sidebar open instead (see below)
+  $('side-open').onclick = () => setSidebarClosed(false);
+  const peek = on => {
+    clearTimeout(peekTimer);
+    if (on) document.body.classList.add('side-peek');
+    else peekTimer = setTimeout(() => document.body.classList.remove('side-peek'), 250);
+  };
+  $('side-edge').addEventListener('mouseenter', () => peek(true));
+  document.querySelector('aside').addEventListener('mouseenter', () => { if (document.body.classList.contains('side-peek')) peek(true); });
+  document.querySelector('aside').addEventListener('mouseleave', () => peek(false));
+  $('side-toggle').addEventListener('click', e => {
+    // opened by hovering: the icon keeps it open instead of closing it
+    if (document.body.classList.contains('side-closed') && document.body.classList.contains('side-peek')) { e.stopImmediatePropagation(); setSidebarClosed(false); }
+  }, true);
+  $('side-hover').onchange = async e => { settings.sideHover = e.target.checked; applySidebar(); await persist(); toast('Saved'); };
+}
 async function init() {
   settings = { ...settings, ...(await db.getKV('settings')) };
   chats = await db.allChats();
@@ -1996,6 +2029,7 @@ async function init() {
   if (window.__TAURI__) $('get-app').hidden = true;
   addEventListener('keydown', e => { if (e.key === 'Escape') closeRowMenu(); });
   $('menu').onclick = () => document.body.classList.toggle('menu-open');
+  initSidebar();
   $('shade').onclick = () => document.body.classList.remove('menu-open');
   $('open-settings').onclick = openSettings;
   $('settings-back').onclick = closeSettings;
@@ -2021,7 +2055,8 @@ async function init() {
     $('editor-btn').onclick = () => { document.body.classList.remove('menu-open'); location.hash = 'editor'; };
     editor = initEditor({
       settings: () => settings, persist, toast, quick: quickComplete,
-      mount: { view: $('editor-view'), scroller: $('scroller'), composerWrap: $('composer-wrap'), input: $('input'), composer: $('composer'), main: document.querySelector('main') },
+      mount: { view: $('editor-view'), scroller: $('scroller'), composerWrap: $('composer-wrap'), input: $('input'), composer: $('composer'), main: document.querySelector('main'),
+        toggleSidebar: () => setSidebarClosed(!settings.sideClosed), sidebarClosed: () => !!settings.sideClosed },
     });
   }
   route();

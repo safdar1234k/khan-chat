@@ -53,8 +53,9 @@ export function initEditor(app) {
     ui.tbSide = iconButton('panelLeft', 'Hide or show the side panel (Ctrl+B)', () => setPanel('side'));
     ui.tbBottom = iconButton('panelBottom', 'Hide or show the bottom panel (Ctrl+`)', () => setPanel('bottom'));
     ui.tbChat = iconButton('panelRight', 'Hide or show the chat (Ctrl+J)', () => setPanel('chat'));
+    ui.tbClose = iconButton('close', 'Close the editor (your open files are remembered)', () => app.mount.leave());
     ui.titlebar = el('div', { id: 'ed-titlebar' }, ui.tbAside, el('span', { className: 'spacer' }), ui.cmdBox, el('span', { className: 'spacer' }),
-      el('span', { className: 'ed-tb-group' }, ui.tbSide, ui.tbBottom, ui.tbChat));
+      el('span', { className: 'ed-tb-group' }, ui.tbSide, ui.tbBottom, ui.tbChat, ui.tbClose));
 
     // activity bar: one icon for each side view. Clicking the open one closes the side panel.
     ui.act = {};
@@ -115,7 +116,7 @@ export function initEditor(app) {
       el('option', { value: 'manual', textContent: 'Review each change' }), el('option', { value: 'auto', textContent: 'Apply changes automatically' }));
     ui.undoBtn = el('button', { type: 'button', textContent: 'Undo AI changes', onclick: () => undoAi() });
     ui.chatHead = el('div', { id: 'ed-chat-head' }, el('b', { textContent: 'Chat' }), el('span', { className: 'spacer' }), ui.modeSel, ui.undoBtn,
-      iconButton('plus', 'New chat', () => document.getElementById('new-chat').click()),
+      iconButton('plus', 'New chat', () => app.mount.newChat()),
       iconButton('close', 'Close the chat panel (Ctrl+J)', () => setPanel('chat', false)));
     ui.chips = el('div', { id: 'ed-chips' }, ...CHIPS.map(([label, prompt]) => el('button', { type: 'button', textContent: label, onclick: () => sendPrompt(prompt) })));
     ui.chat.append(ui.chatHead);
@@ -597,7 +598,7 @@ export function initEditor(app) {
       ['Save', () => save()], ['Save all', saveAll], ['Close tab', () => act && closeFile(act)], ['Close all tabs', closeAll],
       ['New file', () => explorer.create(explorer.selectedDir(), false)], ['New folder', () => explorer.create(explorer.selectedDir(), true)],
       ['Search in files', () => searchFor()], ['Toggle side panel', () => setPanel('side')], ['Toggle the KHAN Chat sidebar', toggleAside], ['Toggle chat', () => setPanel('chat')],
-      ['Toggle bottom panel', () => setPanel('bottom')], ['Run this file', runActive],
+      ['Toggle bottom panel', () => setPanel('bottom')], ['Close the editor', () => app.mount.leave()], ['Run this file', runActive],
       ['Edit with KHAN (Alt+K)', () => ai.inlineEdit()], ['Ask KHAN about the selection (Alt+L)', askAbout],
       ['Undo AI changes', undoAi], ['Restore the last deleted file', restoreDeleted],
       ['Refresh files', syncDisk], ['Format document', () => st.ed.trigger('editor.action.formatDocument')],

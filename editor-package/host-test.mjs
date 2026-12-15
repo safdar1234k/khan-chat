@@ -207,6 +207,16 @@ if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
 const ctxText = await page.evaluate(() => document.getElementById('editor-view').khanEditor.context());
 check('assistant context names the folder, active file and tabs', /Open tabs:/.test(ctxText) && /Active file:/.test(ctxText), ctxText.slice(0, 200));
 
+// Close button and chats: leaving the editor keeps the open files
+await page.click('#ed-titlebar button[title^="Close the editor"]');
+check('the X in the title bar closes the editor', await wait(() => location.hash === '' && document.getElementById('editor-view').hidden));
+await page.click('#editor-btn');
+check('reopening shows the same open files', await wait(() => document.querySelectorAll('.ed-tab').length >= 4));
+await page.evaluate(() => { document.getElementById('new-chat').click(); });
+check('clicking New chat or a chat leaves the editor', await wait(() => location.hash === '' && document.getElementById('editor-view').hidden));
+await page.click('#editor-btn'); await wait(() => !document.getElementById('ed-app').hidden);
+await page.click('#ed-chat-head button[title="New chat"]');
+check('the + in the editor chat panel stays in the editor', await wait(() => location.hash === '#editor'));
 // Leave the editor: chat goes home
 await page.evaluate(() => { location.hash = ''; });
 check('leaving the editor moves the chat back', await wait(() => document.querySelector('main').contains(document.getElementById('scroller')) && document.getElementById('editor-view').hidden));

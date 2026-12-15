@@ -470,10 +470,10 @@ async function keepTempChat(next) {
   chats.push(left);
   try { await db.saveChat(left); toast('Temporary chat saved'); } catch { toast('Could not save. Your device storage may be full.'); }
 }
-function select(chat) {
+function select(chat, inEditor = false) {
   keepTempChat(chat);
   stopVoice();
-  leaveViews();
+  if (!inEditor) leaveViews();
   if (chat) { temporary = false; newChatProject = null; newChatArtifact = false; }
   current = chat;
   document.body.classList.remove('menu-open');
@@ -1578,7 +1578,7 @@ function projectContext(project) {
   return parts.join('\n\n');
 }
 function leaveViews() {
-  if (!/^#(project|compare|artifacts)/.test(location.hash)) return;
+  if (!/^#(project|compare|artifacts|editor)/.test(location.hash)) return;
   history.replaceState(null, '', location.pathname + location.search);
   route();
 }
@@ -2056,6 +2056,7 @@ async function init() {
     editor = initEditor({
       settings: () => settings, persist, toast, quick: quickComplete,
       mount: { view: $('editor-view'), scroller: $('scroller'), composerWrap: $('composer-wrap'), input: $('input'), composer: $('composer'), main: document.querySelector('main'),
+        leave: leaveViews, newChat: () => { temporary = false; newChatProject = null; newChatArtifact = false; select(null, true); $('input').focus(); },
         toggleSidebar: () => setSidebarClosed(!settings.sideClosed), sidebarClosed: () => !!settings.sideClosed },
     });
   }

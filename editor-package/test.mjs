@@ -70,11 +70,11 @@ const r = await page.evaluate(async () => {
   out.setMarkers = ed.markers().some(m => m.path === 'e.py' && m.severity === 'warning' && m.source === 'deps');
   ed.setMarkers('e.py', 'deps', []);
   out.clearedMarkers = !ed.markers().some(m => m.path === 'e.py' && m.source === 'deps');
-  const visible = sel => document.querySelector(sel)?.innerText || '';
+  const visible = sel => { const w = document.querySelector(sel); return w ? [w.textContent, ...[...w.querySelectorAll('[aria-label]')].map(n => n.getAttribute('aria-label'))].join(' ') : ''; };
   ed.reveal('e.py', 4, 4);
   ed.trigger('editor.action.triggerSuggest');
   out.suggestKeyword = await wait(() => /import/.test(visible('.suggest-widget.visible')), 8000).then(() => true, () => false);
-  out.dbg = [ed.position(), ed.language('e.py'), [...document.querySelectorAll('[class*=suggest]')].slice(0, 6).map(n => n.className + ' | ' + (n.innerText || '').slice(0, 80))];
+  out.dbg = [ed.position(), ed.language('e.py'), [...document.querySelectorAll('[class*=suggest]')].slice(0, 6).map(n => n.className + ' | ' + (n.textContent || '').slice(0, 80) + ' rows=' + n.querySelectorAll('.monaco-list-row').length)];
   ed.trigger('hideSuggestWidget');
   ed.setSnippets('t', [{ language: 'python', prefix: 'zzsnip', body: 'print($0)', description: 'test snippet' }]);
   ed.replaceLines('e.py', 4, 4, 'zzs');

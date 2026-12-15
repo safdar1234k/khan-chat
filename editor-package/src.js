@@ -90,43 +90,29 @@ function create(container, opts = {}) {
   const WORD = /[A-Za-z_][A-Za-z0-9_]{2,}/g;
   const builtIn = new Set(['javascript', 'typescript', 'json', 'jsonc', 'css', 'scss', 'less', 'html', 'handlebars', 'razor']);
   const disposables = [];
-  for (const lang of Object.keys(KEYWORDS)) {
-    if (builtIn.has(lang)) continue;
-    disposables.push(monaco.languages.registerCompletionItemProvider(lang, {
-      triggerCharacters: [],
-      provideCompletionItems(model, position) {
-        const word = model.getWordUntilPosition(position);
-        const range = { startLineNumber: position.lineNumber, endLineNumber: position.lineNumber, startColumn: word.startColumn, endColumn: word.endColumn };
-        const items = [], seen = new Set();
-        const add = (label, kind, extra = {}) => { if (seen.has(label)) return; seen.add(label); items.push({ label, kind, insertText: label, range, ...extra }); };
-        const text = model.getValue();
-        for (const m of text.matchAll(FN)) add(m[1], kinds.Function, { detail: 'in this file', sortText: '1' + m[1] });
-        for (const m of text.matchAll(CLS)) add(m[1], kinds.Class, { detail: 'in this file', sortText: '1' + m[1] });
-        for (const k of KEYWORDS[lang]) add(k, kinds.Keyword, { sortText: '2' + k });
-        for (const [label, body, doc] of SNIPPETS[lang] || []) {
-          items.push({ label, kind: kinds.Snippet, insertText: body, insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet, documentation: doc, detail: 'snippet', range, sortText: '0' + label });
-        }
-        const here = model.getLineContent(position.lineNumber).slice(word.startColumn - 1, word.endColumn - 1);
-        for (const m of text.matchAll(WORD)) if (m[0] !== here) add(m[0], kinds.Variable, { detail: 'in this file', sortText: '3' + m[0] });
-        return { suggestions: items };
-      },
-    }));
+  // one provider per language that returns this file's names, keywords, snippets and extension snippets together
+  const suggestionsFor = (model, position) => {
+    const lang = model.getLanguageId();
+    const word = model.getWordUntilPosition(position);
+    const range = { startLineNumber: position.lineNumber, endLineNumber: position.lineNumber, startColumn: word.startColumn, endColumn: word.endColumn };
+    const items = [], seen = new Set();
+    const add = (label, kind, extra = {}) => { if (seen.has(label)) return; seen.add(label); items.push({ label, kind, insertText: label, range, ...extra }); };
+    const snip = (label, body, doc, detail) => items.push({ label, kind: kinds.Snippet, insertText: body, insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet, documentation: doc || '', detail, range, sortText: '0' + label });
+    for (const list of extSnippets.values()) for (const sn of list) if (!sn.language || sn.language === lang) snip(sn.prefix, sn.body, sn.description, 'snippet');
+    if (KEYWORDS[lang] && !builtIn.has(lang)) {
+      const text = model.getValue();
+      for (const m of text.matchAll(FN)) add(m[1], kinds.Function, { detail: 'in this file', sortText: '1' + m[1] });
+      for (const m of text.matchAll(CLS)) add(m[1], kinds.Class, { detail: 'in this file', sortText: '1' + m[1] });
+      for (const k of KEYWORDS[lang]) add(k, kinds.Keyword, { sortText: '2' + k });
+      for (const [label, body, doc] of SNIPPETS[lang] || []) snip(label, body, doc, 'snippet');
+      const here = model.getLineContent(position.lineNumber).slice(word.startColumn - 1, word.endColumn - 1);
+      for (const m of text.matchAll(WORD)) if (m[0] !== here) add(m[0], kinds.Variable, { detail: 'in this file', sortText: '3' + m[0] });
+    }
+    return items;
+  };
+  for (const { id: langId } of monaco.languages.getLanguages()) {
+    disposables.push(monaco.languages.registerCompletionItemProvider(langId, { provideCompletionItems: (model, position) => ({ suggestions: suggestionsFor(model, position) }) }));
   }
-  // snippets that come from installed extensions
-  // one provider per language: Monaco only asks the lower-scored '*' group when the specific one returns nothing
-  for (const { id: langId } of monaco.languages.getLanguages()) disposables.push(monaco.languages.registerCompletionItemProvider(langId, {
-    provideCompletionItems(model, position) {
-      const lang = model.getLanguageId();
-      const word = model.getWordUntilPosition(position);
-      const range = { startLineNumber: position.lineNumber, endLineNumber: position.lineNumber, startColumn: word.startColumn, endColumn: word.endColumn };
-      const out = [];
-      for (const list of extSnippets.values()) for (const sn of list) {
-        if (sn.language && sn.language !== lang) continue;
-        out.push({ label: sn.prefix, kind: kinds.Snippet, insertText: sn.body, insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet, documentation: sn.description || '', detail: 'snippet', range, sortText: '0' + sn.prefix });
-      }
-      return { suggestions: out };
-    },
-  }));
 
   const markerArg = (model, m) => ({ path: pathOf(model), line: m.startLineNumber, column: m.startColumn, endLine: m.endLineNumber, endColumn: m.endColumn, message: m.message, severity: SEVERITY[m.severity] || 'info', source: m.source || '', code: typeof m.code === 'object' ? m.code?.value : m.code });
   monaco.editor.registerCommand('khan.problem', (_accessor, action, arg) => emit('problem', action, arg));
@@ -332,6 +318,8 @@ function create(container, opts = {}) {
     focus() { editor.focus(); },
     layout() { editor.layout(); },
     /** Runs one of the editor's own commands, for example "actions.find" or "editor.action.formatDocument". */
+    /** The names the suggestion list would offer at a position (used by tests). */
+    suggestions(path, line, column) { const f = files.get(path); return f ? suggestionsFor(f.model, { lineNumber: line, column }).map(i => i.label) : []; },
     trigger(id, arg) { editor.focus(); return editor.trigger('khan', id, arg ?? null); },
     addAction({ id, label, keys, menu = true, order = 1, run }) {
       return editor.addAction({

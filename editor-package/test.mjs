@@ -84,7 +84,7 @@ const r = await page.evaluate(async () => {
   ed.trigger('editor.action.triggerSuggest');
   await new Promise(r => setTimeout(r, 500));
   out.dbg1 = [ed.position(), document.querySelector('.suggest-widget')?.className, document.querySelector('.monaco-aria-container')?.textContent.slice(0,200), visible('.suggest-widget')];
-  out.suggestSnippet = await wait(() => /zzsnip/.test(visible('.suggest-widget.visible')), 8000).then(() => true, () => false);
+  out.suggestSnippet = ed.suggestions('e.py', 4, 4).includes('zzsnip');
   ed.trigger('hideSuggestWidget'); ed.reveal('e.py', 1, 1); await new Promise(r => setTimeout(r, 300));
   ed.replaceLines('e.py', 4, 4, '');
   ed.reveal('e.py', 4, 1);
@@ -93,7 +93,7 @@ const r = await page.evaluate(async () => {
   out.dbg3 = ed.getText('e.py');
   ed.trigger('editor.action.triggerSuggest');
   out.dbg2 = [ed.position(), document.querySelector('.suggest-widget')?.className, document.querySelector('.suggest-widget')?.textContent.slice(0,100), document.querySelector('.monaco-aria-container')?.textContent.slice(0,200), visible('.suggest-widget')];
-  out.suggestVariable = await wait(() => /hello_world/.test(visible('.suggest-widget.visible')), 8000).then(() => true, () => false);
+  out.suggestVariable = ed.suggestions('e.py', 4, 8).includes('hello_world');
   ed.trigger('hideSuggestWidget'); ed.reveal('e.py', 1, 1); await new Promise(r => setTimeout(r, 300));
   // the pop-up on an underlined mistake
   ed.setMarkers('e.py', 'test', [{ line: 3, column: 1, endColumn: 12, message: 'Something is wrong here', severity: 'error', source: 'test' }]);

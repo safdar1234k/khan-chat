@@ -113,7 +113,8 @@ function create(container, opts = {}) {
     }));
   }
   // snippets that come from installed extensions
-  disposables.push(monaco.languages.registerCompletionItemProvider('*', {
+  // one provider per language: Monaco only asks the lower-scored '*' group when the specific one returns nothing
+  for (const { id: langId } of monaco.languages.getLanguages()) disposables.push(monaco.languages.registerCompletionItemProvider(langId, {
     provideCompletionItems(model, position) {
       const lang = model.getLanguageId();
       const word = model.getWordUntilPosition(position);

@@ -79,6 +79,7 @@ const r = await page.evaluate(async () => {
   ed.setSnippets('t', [{ language: 'python', prefix: 'zzsnip', body: 'print($0)', description: 'test snippet' }]);
   ed.replaceLines('e.py', 4, 4, 'zzs');
   ed.reveal('e.py', 4, 4);
+  await new Promise(r => setTimeout(r, 400));
   ed.trigger('editor.action.triggerSuggest');
   await new Promise(r => setTimeout(r, 500));
   out.dbg1 = [ed.position(), document.querySelector('.suggest-widget')?.className, document.querySelector('.monaco-aria-container')?.textContent.slice(0,200), visible('.suggest-widget')];
@@ -86,6 +87,8 @@ const r = await page.evaluate(async () => {
   ed.trigger('hideSuggestWidget');
   ed.replaceLines('e.py', 4, 4, 'hello_w');
   ed.reveal('e.py', 4, 8);
+  await new Promise(r => setTimeout(r, 400));
+  out.dbg3 = ed.getText('e.py');
   ed.trigger('editor.action.triggerSuggest');
   out.dbg2 = [ed.position(), document.querySelector('.suggest-widget')?.className, document.querySelector('.suggest-widget')?.textContent.slice(0,100), document.querySelector('.monaco-aria-container')?.textContent.slice(0,200), visible('.suggest-widget')];
   out.suggestVariable = await wait(() => /hello_world/.test(visible('.suggest-widget.visible')), 8000).then(() => true, () => false);

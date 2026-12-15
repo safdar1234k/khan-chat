@@ -332,7 +332,7 @@ function create(container, opts = {}) {
     focus() { editor.focus(); },
     layout() { editor.layout(); },
     /** Runs one of the editor's own commands, for example "actions.find" or "editor.action.formatDocument". */
-    trigger(id) { editor.focus(); return editor.trigger('khan', id, null); },
+    trigger(id, arg) { editor.focus(); return editor.trigger('khan', id, arg ?? null); },
     addAction({ id, label, keys, menu = true, order = 1, run }) {
       return editor.addAction({
         id, label, keybindings: keys ? [keyBinding(keys)] : undefined,

@@ -2,9 +2,9 @@ import { initPackages, sandboxConnected } from './packages.js';
 import { askConfirm, askText } from './dialogs.js';
 import { fileCard, fileKind, fileName, loadFile, saveFile, imageToPng, previewNode, TWO_VIEW_KINDS, snapshotFolder, newFiles, filesFor } from './files.js';
 import { TOOL_PROMPT, TOOL_NAMES, toolsAvailable, findCalls, isRisky, describe, runTool, stripTool, toolLabel, toolText, SANDBOX_PROMPT, EDITOR_TOOL_PROMPT, describeChanges, hasChanges } from './tools.js';
-import * as db from './db.js?v=23';
-import { PROVIDERS, listModels, streamChat, supportsEffort, generateImage, isImageModel, IMAGE_ORDER, IMAGE_DEFAULTS, NATIVE_SEARCH, webSearch, isChatListed, byNewest } from './providers.js?v=23';
-import { estimateTokens, fmtTokens, fmtCost, priceKey, priceFor, costOf, summarize, chartSVG } from './usage.js?v=23';
+import * as db from './db.js?v=24';
+import { PROVIDERS, listModels, streamChat, supportsEffort, generateImage, isImageModel, IMAGE_ORDER, IMAGE_DEFAULTS, NATIVE_SEARCH, webSearch, isChatListed, byNewest } from './providers.js?v=24';
+import { estimateTokens, fmtTokens, fmtCost, priceKey, priceFor, costOf, summarize, chartSVG } from './usage.js?v=24';
 import { render } from './markdown.js';
 import { initEditor } from './editor/index.js';
 
